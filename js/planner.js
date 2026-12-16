@@ -60,6 +60,13 @@ export function costOf(need, storeId) {
   return { total, items };
 }
 
+// Gleicher Einkauf in allen Läden, günstigster zuerst
+export function compareStores(need) {
+  return Object.keys(STORES)
+    .map((id) => ({ id, name: STORES[id].name, total: costOf(need, id).total }))
+    .sort((a, b) => a.total - b.total);
+}
+
 function addNeed(need, recipe, persons, skip) {
   const next = { ...need };
   for (const [id, amt] of Object.entries(recipe.ing)) {
@@ -118,7 +125,7 @@ export function fridgeAnalysis({ have, days, persons, diet, pantry, devices, sto
   const shopping = costOf(need, storeId);
   const unused = have.filter((id) => !plan.some((r) => id in r.ing));
 
-  return { readyNow, almost, plan, shopping, unused };
+  return { readyNow, almost, plan, shopping, compare: compareStores(need), unused, perMeal: shopping.total / Math.max(1, days * persons) };
 }
 
 // ---------- Modus 2: Budget ----------
@@ -171,9 +178,7 @@ export function budgetPlan({ days, persons, budget, diet, pantry, devices, store
   }
 
   const shopping = costOf(need, storeId);
-  const compare = Object.keys(STORES)
-    .map((id) => ({ id, name: STORES[id].name, total: costOf(need, id).total }))
-    .sort((a, b) => a.total - b.total);
+  const compare = compareStores(need);
   return { plan, shopping, compare, overBudget: shopping.total > budget + 0.005, perMeal: shopping.total / Math.max(1, days * persons) };
 }
 

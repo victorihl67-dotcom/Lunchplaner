@@ -1,8 +1,8 @@
 import { INGREDIENTS, RECIPES, STORES, PANTRY_OPTIONS, DEFAULT_PANTRY, DEVICES, DEFAULT_DEVICES, deviceCheck } from "./data.js";
 import * as sync from "./sync.js";
-import { matchIngredient, extractIngredients, ingredientSuggestions, fridgeAnalysis, budgetPlan, fmtAmount, euro } from "./planner.js";
+import { matchIngredient, extractIngredients, ingredientSuggestions, fridgeAnalysis, costOf, compareStores, budgetPlan, fmtAmount, euro } from "./planner.js";
 
-export const VERSION = "1.6.1";
+export const VERSION = "1.7.0";
 const KEY = "lunchplaner:v1";
 
 // ---------- Zustand ----------
@@ -341,6 +341,15 @@ function shoppingList(items, listKey) {
   </ul>
   <div class="total"><span>Geschätzt gesamt</span><span>${euro(total)}</span></div>`;
 }
+function compareCard(compare, storeId, note = "") {
+  if (!compare.length || compare.every((c) => c.total === 0)) return "";
+  const cheapest = compare[0];
+  const sel = compare.find((c) => c.id === storeId);
+  const diff = sel && sel.id !== cheapest.id ? sel.total - cheapest.total : 0;
+  return `<div class="card"><h3>🏪 Gleicher Einkauf in anderen Läden</h3><table class="compare">
+    ${compare.map((c) => `<tr class="${c.id === storeId ? "sel" : ""}"><td>${c.name}${c.id === storeId ? " (gewählt)" : ""}${c.id === cheapest.id ? " 🏆" : ""}</td><td>${euro(c.total)}</td></tr>`).join("")}
+  </table><p class="muted small">${diff > 0.05 ? `Bei ${cheapest.name} sparst du etwa ${euro(diff)}. ` : ""}Schätzwerte. Discounter (Aldi, Lidl) sind bei Eigenmarken fast immer am günstigsten.${note}</p></div>`;
+}
 document.addEventListener("change", (e) => {
   const cb = e.target;
   if (!cb.matches(".shop[data-list] input[type=checkbox]")) return;
@@ -508,9 +517,19 @@ $("#fridge-go").addEventListener("click", () => {
   html += `<h3 class="section-title">📅 Dein Plan für ${o.days} ${o.days === 1 ? "Tag" : "Tage"}</h3>`;
   html += res.plan.map((r, i) => recipeCard(r, { persons: o.persons, haveSet, label: `Tag ${i + 1}` })).join("");
 
-  html += `<div class="card"><h3>🧾 Das musst du noch kaufen (${STORES[o.store].name})</h3>`;
-  html += res.shopping.items.length ? shoppingList(res.shopping.items, "fridge") : `<p>Nichts! Du hast alles für den Plan. 🎉</p>`;
-  html += `<p class="muted small">Preise sind Schätzwerte. ${pantryNote()}</p></div>`;
+  const store = STORES[o.store].name;
+  if (res.shopping.items.length) {
+    html += `<div class="card ok"><div class="summary">
+      <div><b>${euro(res.shopping.total)}</b><span>geschätzt bei ${store}</span></div>
+      <div><b>${res.shopping.items.length}</b><span>${res.shopping.items.length === 1 ? "Artikel" : "Artikel"} zu kaufen</span></div>
+      <div><b>${euro(res.perMeal)}</b><span>pro Portion</span></div>
+    </div></div>`;
+    html += `<div class="card"><h3>🧾 Einkaufsliste für ${store}</h3>${shoppingList(res.shopping.items, "fridge")}
+      <p class="muted small">Nur was dir für den Plan fehlt. Ganze Packungen gerechnet, Reste bleiben für später. ${pantryNote()}</p></div>`;
+    html += compareCard(res.compare, o.store);
+  } else {
+    html += `<div class="card ok"><h3>🧾 Einkaufsliste</h3><p>Nichts! Du hast alles für den Plan. 🎉</p></div>`;
+  }
 
   if (res.unused.length) {
     html += `<p class="muted small">Nicht im Plan verwendet: ${res.unused.map((id) => esc(INGREDIENTS[id].name)).join(", ")}.</p>`;
@@ -549,11 +568,34 @@ $("#fridge-ai").addEventListener("click", async () => {
       </summary>
       <div class="body"><b>Zubereitung</b><ol>${m.steps.map((s) => `<li>${esc(s)}</li>`).join("")}</ol></div>
     </details>`).join("");
-    html += `<div class="card"><h3>🧾 Einkaufsliste</h3>`;
-    html += res.shopping.length
-      ? `<ul class="shop" data-list="ai">${res.shopping.map((s, i) => `<li><input type="checkbox" data-item="${i}"><span class="name">${esc(s.name)}<span class="qty">${esc(s.amount)}</span></span></li>`).join("")}</ul>`
-      : `<p>Nichts! Du hast alles. 🎉</p>`;
-    html += `</div>`;
+    const store = STORES[o.store].name;
+    if (res.shopping.length) {
+      // KI-Artikel mit der Preisliste abgleichen (je 1 Packung), Unbekanntes ohne Preis
+      const need = {};
+      const rows = res.shopping.map((it) => {
+        const id = matchIngredient(it.name);
+        if (id && !(id in need)) need[id] = INGREDIENTS[id].pack;
+        return { ...it, id };
+      });
+      const priced = costOf(need, o.store);
+      const priceOf = Object.fromEntries(priced.items.map((x) => [x.id, x.price]));
+      const shown = new Set();
+      const unpriced = rows.filter((r) => !r.id).length;
+      html += `<div class="card ok"><div class="summary">
+        <div><b>${euro(priced.total)}</b><span>geschätzt bei ${store}${unpriced ? "*" : ""}</span></div>
+        <div><b>${rows.length}</b><span>Artikel zu kaufen</span></div>
+        <div><b>${euro(priced.total / Math.max(1, o.days * o.persons))}</b><span>pro Portion</span></div>
+      </div></div>`;
+      html += `<div class="card"><h3>🧾 Einkaufsliste für ${store}</h3><ul class="shop" data-list="ai">${rows.map((r, i) => {
+        const p = r.id && !shown.has(r.id) ? (shown.add(r.id), priceOf[r.id]) : null;
+        return `<li><input type="checkbox" data-item="${i}" aria-label="${esc(r.name)} abhaken"><span class="name">${esc(r.name)}<span class="qty">${esc(r.amount)}</span></span><span class="price">${p != null ? euro(p) : "–"}</span></li>`;
+      }).join("")}</ul>
+        <div class="total"><span>Geschätzt gesamt</span><span>${euro(priced.total)}</span></div>
+        <p class="muted small">Pro Artikel eine Packung gerechnet.${unpriced ? ` *${unpriced} ${unpriced === 1 ? "Artikel hat" : "Artikel haben"} keinen Preis in der App (–) und ${unpriced === 1 ? "ist" : "sind"} nicht in der Summe.` : ""}</p></div>`;
+      html += compareCard(compareStores(need), o.store);
+    } else {
+      html += `<div class="card ok"><h3>🧾 Einkaufsliste</h3><p>Nichts! Du hast alles. 🎉</p></div>`;
+    }
     if (res.tip) html += `<div class="card ok">💡 ${esc(res.tip)}</div>`;
     state.checked.ai = {};
     save();
@@ -595,9 +637,7 @@ function renderBudget() {
   html += `<div class="card"><h3>🧾 Einkaufsliste für ${store}</h3>${shoppingList(res.shopping.items, "budget")}
     <p class="muted small">Ganze Packungen gerechnet, Reste bleiben für später. ${pantryNote()}</p></div>`;
 
-  html += `<div class="card"><h3>🏪 Gleicher Einkauf in anderen Läden</h3><table class="compare">
-    ${res.compare.map((c) => `<tr class="${c.id === o.store ? "sel" : ""}"><td>${c.name}${c.id === o.store ? " (gewählt)" : ""}</td><td>${euro(c.total)}</td></tr>`).join("")}
-  </table><p class="muted small">Schätzwerte. Discounter (Aldi, Lidl) sind bei Eigenmarken fast immer am günstigsten.</p></div>`;
+  html += compareCard(res.compare, o.store);
 
   $("#budget-results").innerHTML = html;
   $("#budget-reroll").addEventListener("click", () => {
