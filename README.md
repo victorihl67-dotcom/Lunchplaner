@@ -7,7 +7,7 @@ Essensplaner als Web-App fürs Handy, mit zwei Modi:
 
 ## Nutzen
 
-Die App läuft über GitHub Pages: **https://victorihl67-dotcom.github.io/lunchplaner/**
+Die App läuft über Render: **https://lunchplaner.onrender.com** (Einrichtung über `render.yaml`).
 
 Auf der Startseite steht, wie man sie auf den Homebildschirm legt (iPhone: Safari → Teilen → „Zum Home-Bildschirm“; Android: Chrome → ⋮ → „App installieren“). Danach läuft sie wie eine App und auch offline.
 
