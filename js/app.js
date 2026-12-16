@@ -1,7 +1,7 @@
 import { INGREDIENTS, STORES } from "./data.js";
 import { matchIngredient, ingredientSuggestions, fridgeAnalysis, budgetPlan, fmtAmount, euro } from "./planner.js";
 
-export const VERSION = "1.1.0";
+export const VERSION = "1.2.0";
 const KEY = "lunchplaner:v1";
 
 // ---------- Zustand ----------
