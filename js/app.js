@@ -2,7 +2,7 @@ import { INGREDIENTS, RECIPES, STORES, PANTRY_OPTIONS, DEFAULT_PANTRY, DEVICES, 
 import * as sync from "./sync.js";
 import { matchIngredient, ingredientSuggestions, fridgeAnalysis, budgetPlan, fmtAmount, euro } from "./planner.js";
 
-export const VERSION = "1.5.0";
+export const VERSION = "1.5.1";
 const KEY = "lunchplaner:v1";
 
 // ---------- Zustand ----------

@@ -36,7 +36,9 @@
 }
 
 * { box-sizing: border-box; }
-html { -webkit-text-size-adjust: 100%; }
+html { -webkit-text-size-adjust: 100%; touch-action: manipulation; }
+/* Doppeltipp-Zoom aus, Zwei-Finger-Zoom bleibt */
+body, button, a, input, select, textarea, label, .card, .check { touch-action: manipulation; }
 body {
   margin: 0;
   font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
