@@ -235,3 +235,5 @@ label > input, label > select, label > .stepper { margin-top: 4px; }
   font: inherit; font-size: .85rem; font-weight: 600; padding: 7px 12px; border-radius: 999px; cursor: pointer;
   max-width: 45vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
+
+.brand { display: flex; align-items: center; gap: 8px; border: 0; background: none; padding: 0; color: var(--text); font: inherit; cursor: pointer; }
