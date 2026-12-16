@@ -103,7 +103,10 @@
         <p id="photo-status" class="muted small"></p>
 
         <form id="add-form" class="add-row" autocomplete="off">
-          <input id="add-input" list="ing-list" placeholder="z. B. Eier, Paprika, Nudeln …" enterkeyhint="done">
+          <div class="input-clear">
+            <input id="add-input" list="ing-list" placeholder="z. B. Eier, Paprika, Nudeln …" enterkeyhint="done">
+            <button id="add-clear" type="button" class="clear-x hidden" aria-label="Eingabe löschen" title="Eingabe löschen">×</button>
+          </div>
           <button id="mic-btn" class="btn mic" type="button" aria-label="Zutaten einsprechen" title="Zutaten einsprechen">🎤</button>
           <button class="btn mic" type="submit" aria-label="Hinzufügen" title="Hinzufügen">＋</button>
         </form>

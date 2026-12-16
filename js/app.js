@@ -2,7 +2,7 @@ import { INGREDIENTS, RECIPES, STORES, PANTRY_OPTIONS, DEFAULT_PANTRY, DEVICES, 
 import * as sync from "./sync.js";
 import { matchIngredient, extractIngredients, ingredientSuggestions, fridgeAnalysis, budgetPlan, fmtAmount, euro } from "./planner.js";
 
-export const VERSION = "1.6.0";
+export const VERSION = "1.6.1";
 const KEY = "lunchplaner:v1";
 
 // ---------- Zustand ----------
@@ -178,6 +178,16 @@ $("#add-form").addEventListener("submit", (e) => {
   input.value = "";
 });
 
+const syncClearX = () => $("#add-clear").classList.toggle("hidden", !$("#add-input").value);
+$("#add-input").addEventListener("input", syncClearX);
+$("#add-form").addEventListener("submit", () => setTimeout(syncClearX));
+$("#add-clear").addEventListener("click", () => {
+  if (rec) rec.abort();
+  $("#add-input").value = "";
+  syncClearX();
+  $("#add-input").focus();
+});
+
 // ---------- Kühlschrank: Spracheingabe ----------
 const Speech = window.SpeechRecognition || window.webkitSpeechRecognition;
 let rec = null;
@@ -219,6 +229,7 @@ $("#mic-btn").addEventListener("click", () => {
       if (e.results[i].isFinal) finalText += " " + t; else interim += t;
     }
     input.value = (finalText + " " + interim).trim();
+    syncClearX();
   };
   rec.onerror = (e) => {
     const msg = {
@@ -235,10 +246,12 @@ $("#mic-btn").addEventListener("click", () => {
     btn.classList.remove("listening");
     rec = null;
     const text = (finalText || input.value).trim();
+    syncClearX();
     if (!text) return;
     const names = extractIngredients(text);
     const n = addItems(names);
     input.value = "";
+    syncClearX();
     micStatus(names.length
       ? `Verstanden: „${esc(text)}“ → ${n} neu hinzugefügt. Falsches einfach mit × entfernen.`
       : `Verstanden: „${esc(text)}“, aber keine Lebensmittel erkannt. Versuch es nochmal.`);
