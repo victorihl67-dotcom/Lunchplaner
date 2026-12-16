@@ -1,0 +1,7 @@
+{
+  "name": "lunchplaner-api",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=20" },
+  "scripts": { "start": "node server.js" }
+}

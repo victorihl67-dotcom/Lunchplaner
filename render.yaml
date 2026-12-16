@@ -1,4 +1,6 @@
-# Render-Blueprint: kostenlose Static Site unter lunchplaner.onrender.com
+# Render-Blueprint
+# 1) lunchplaner: die App selbst (kostenlose Static Site)
+# 2) lunchplaner-api: kleiner Server für Profile, speichert in Upstash Redis
 services:
   - type: web
     runtime: static
@@ -9,3 +11,19 @@ services:
       - path: /sw.js
         name: Cache-Control
         value: no-cache
+
+  - type: web
+    runtime: node
+    name: lunchplaner-api
+    plan: free
+    rootDir: api
+    buildCommand: ""
+    startCommand: node server.js
+    healthCheckPath: /api/health
+    envVars:
+      - key: UPSTASH_REDIS_REST_URL
+        sync: false
+      - key: UPSTASH_REDIS_REST_TOKEN
+        sync: false
+      - key: ALLOWED_ORIGINS
+        value: https://lunchplaner.onrender.com
