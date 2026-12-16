@@ -1,8 +1,8 @@
-import { INGREDIENTS, STORES, PANTRY_OPTIONS, DEFAULT_PANTRY, DEVICES, DEFAULT_DEVICES, deviceCheck } from "./data.js";
+import { INGREDIENTS, RECIPES, STORES, PANTRY_OPTIONS, DEFAULT_PANTRY, DEVICES, DEFAULT_DEVICES, deviceCheck } from "./data.js";
 import * as sync from "./sync.js";
 import { matchIngredient, ingredientSuggestions, fridgeAnalysis, budgetPlan, fmtAmount, euro } from "./planner.js";
 
-export const VERSION = "1.4.1";
+export const VERSION = "1.5.0";
 const KEY = "lunchplaner:v1";
 
 // ---------- Zustand ----------
@@ -12,6 +12,8 @@ const defaults = {
   budgetOpts: { days: 5, persons: 1, budget: 30, diet: "all", store: "aldi", goal: "budget", seed: 1 },
   settings: { apiKey: "", pantry: [...DEFAULT_PANTRY], devices: [...DEFAULT_DEVICES] },
   checked: {},
+  favorites: [], // {key, kind: "recipe", id} oder {key, kind: "ai", meal}
+  favChecked: {},
   view: "home",
 };
 let state = load();
@@ -231,6 +233,7 @@ function recipeCard(r, { persons, haveSet, label, extra = "" }) {
   const devTag = dev.via && dev.via !== "herd" ? ` · ${DEVICES[dev.via].emoji} ${DEVICES[dev.via].name.split(" /")[0]}` : "";
   return `<details class="recipe">
     <summary>
+      ${favBtn("recipe:" + r.id)}
       <span class="emoji">${r.emoji}</span>
       <span>${label ? `<span class="day-label">${label}</span><br>` : ""}<span class="title">${esc(r.name)}</span>
       <br><span class="meta">⏱ ${r.time} Min${r.veg ? " · 🌱" : ""}${devTag}</span>${extra}</span>
@@ -259,9 +262,136 @@ function shoppingList(items, listKey) {
 }
 document.addEventListener("change", (e) => {
   const cb = e.target;
-  if (!cb.matches(".shop input[type=checkbox]")) return;
+  if (!cb.matches(".shop[data-list] input[type=checkbox]")) return;
   const key = cb.closest(".shop").dataset.list;
   (state.checked[key] ||= {})[cb.dataset.item] = cb.checked;
+  cb.closest("li").classList.toggle("done", cb.checked);
+  save();
+});
+
+// ---------- Favoriten ----------
+let lastAiMeals = [];
+const isFav = (key) => state.favorites.some((f) => f.key === key);
+function favBtn(key, aiIndex) {
+  const on = isFav(key);
+  return `<button class="fav ${on ? "on" : ""}" data-fav="${esc(key)}" ${aiIndex !== undefined ? `data-ai="${aiIndex}"` : ""} aria-label="${on ? "Aus Favoriten entfernen" : "Zu Favoriten"}">${on ? "♥" : "♡"}</button>`;
+}
+function toggleFav(key, aiIndex) {
+  if (isFav(key)) {
+    state.favorites = state.favorites.filter((f) => f.key !== key);
+    delete state.favChecked[key];
+    toast("Aus den Favoriten entfernt.");
+  } else if (key.startsWith("recipe:")) {
+    state.favorites.unshift({ key, kind: "recipe", id: key.slice(7) });
+    toast("❤️ Auf der Startseite angepinnt.");
+  } else {
+    const meal = lastAiMeals[aiIndex];
+    if (!meal) return;
+    state.favorites.unshift({ key, kind: "ai", meal });
+    toast("❤️ Auf der Startseite angepinnt.");
+  }
+  save();
+  $$(`[data-fav="${CSS.escape(key)}"]`).forEach((b) => {
+    const on = isFav(key);
+    b.classList.toggle("on", on);
+    b.textContent = on ? "♥" : "♡";
+  });
+  renderFavorites();
+}
+document.addEventListener("click", (e) => {
+  const b = e.target.closest("[data-fav]");
+  if (!b) return;
+  e.preventDefault();
+  e.stopPropagation();
+  toggleFav(b.dataset.fav, b.dataset.ai !== undefined ? +b.dataset.ai : undefined);
+});
+
+function favInfo(f) {
+  if (f.kind === "recipe") {
+    const r = RECIPES.find((x) => x.id === f.id);
+    return r && { name: r.name, emoji: r.emoji, time: r.time, recipe: r };
+  }
+  return { name: f.meal.name, emoji: f.meal.emoji || "🍽️", time: f.meal.minutes, meal: f.meal };
+}
+
+function renderFavorites() {
+  const box = $("#favorites");
+  const items = state.favorites.map((f) => ({ f, info: favInfo(f) })).filter((x) => x.info);
+  box.classList.toggle("hidden", !items.length);
+  $("#fav-list").innerHTML = items.map(({ f, info }) => `
+    <button class="fav-card" data-open-fav="${esc(f.key)}">
+      <span class="emoji">${esc(info.emoji)}</span>
+      <span class="fav-name">${esc(info.name)}</span>
+      <span class="meta">⏱ ${+info.time || "?"} Min</span>
+    </button>`).join("");
+}
+
+let favPersons = 1;
+function openFav(key) {
+  const f = state.favorites.find((x) => x.key === key);
+  const info = f && favInfo(f);
+  if (!info) return;
+  favPersons = favPersons || state.budgetOpts.persons || 1;
+  const checked = (state.favChecked[key] ||= {});
+  let items = [];
+  let steps = [];
+  let tip = "";
+  if (info.recipe) {
+    const r = info.recipe;
+    const pantry = new Set(state.settings.pantry);
+    items = Object.entries(r.ing).map(([id, amt]) => {
+      const ing = INGREDIENTS[id];
+      const opt = r.opt.has(id);
+      return { id, label: ing.name, qty: fmtAmount(amt * favPersons, ing.unit) + (opt ? " · optional" : ""), pantry: pantry.has(id) };
+    }).sort((a, b) => a.pantry - b.pantry);
+    steps = r.steps;
+    tip = deviceCheck(r, state.settings.devices).tip || "";
+  } else {
+    const m = info.meal;
+    items = [...m.missing.map((x) => ({ id: "m:" + x, label: x, qty: "kaufen" })), ...m.uses.map((x) => ({ id: "u:" + x, label: x, qty: "hattest du da" }))];
+    steps = m.steps;
+  }
+  $("#fav-dialog-body").innerHTML = `
+    <div class="dlg-head">
+      <span class="emoji big">${esc(info.emoji)}</span>
+      <div><h3>${esc(info.name)}</h3><span class="meta">⏱ ${+info.time || "?"} Min</span></div>
+    </div>
+    ${info.recipe ? `<label class="dlg-persons">Personen
+      <div class="stepper"><button type="button" data-p="-1">−</button><input value="${favPersons}" readonly><button type="button" data-p="1">+</button></div></label>` : ""}
+    <h4>🧾 Einkaufsliste</h4>
+    <ul class="shop" data-fav-list="${esc(key)}">
+      ${items.map((i) => `<li class="${checked[i.id] || i.pantry ? "done" : ""}">
+        <input type="checkbox" data-fitem="${esc(i.id)}" ${checked[i.id] || i.pantry ? "checked" : ""}>
+        <span class="name">${esc(i.label)}<span class="qty">${esc(i.qty)}${i.pantry ? " · im Grundvorrat" : ""}</span></span>
+      </li>`).join("")}
+    </ul>
+    <button class="link" data-reset-fav="${esc(key)}">Häkchen zurücksetzen</button>
+    <h4>👩‍🍳 Zubereitung</h4>
+    <ol class="steps">${steps.map((x) => `<li>${esc(x)}</li>`).join("")}</ol>
+    ${tip ? `<p class="tip">💡 ${esc(tip)}</p>` : ""}
+    <div class="actions">
+      <button class="btn danger" data-fav="${esc(key)}" data-close-after>♥ Aus Favoriten entfernen</button>
+      <button class="btn primary" data-close-dlg>Schließen</button>
+    </div>`;
+  const dlg = $("#fav-dialog");
+  dlg.dataset.key = key;
+  if (!dlg.open) dlg.showModal();
+}
+document.addEventListener("click", (e) => {
+  const open = e.target.closest("[data-open-fav]");
+  if (open) { favPersons = 0; openFav(open.dataset.openFav); return; }
+  const dlg = $("#fav-dialog");
+  if (e.target.closest("[data-close-dlg]") || e.target.closest("[data-close-after]") || e.target === dlg) { dlg.close(); return; }
+  const p = e.target.closest("[data-p]");
+  if (p) { favPersons = Math.min(8, Math.max(1, favPersons + +p.dataset.p)); openFav(dlg.dataset.key); return; }
+  const reset = e.target.closest("[data-reset-fav]");
+  if (reset) { state.favChecked[reset.dataset.resetFav] = {}; save(); openFav(reset.dataset.resetFav); }
+}, true);
+document.addEventListener("change", (e) => {
+  const cb = e.target.closest("[data-fitem]");
+  if (!cb) return;
+  const key = cb.closest("[data-fav-list]").dataset.favList;
+  (state.favChecked[key] ||= {})[cb.dataset.fitem] = cb.checked;
   cb.closest("li").classList.toggle("done", cb.checked);
   save();
 });
@@ -329,8 +459,9 @@ $("#fridge-ai").addEventListener("click", async () => {
       devices: state.settings.devices.map((d) => DEVICES[d].name),
     });
     let html = `<h3 class="section-title">✨ KI-Plan für ${o.days} ${o.days === 1 ? "Tag" : "Tage"}</h3>`;
+    lastAiMeals = res.meals;
     html += res.meals.map((m, i) => `<details class="recipe">
-      <summary><span class="emoji">${esc(m.emoji || "🍽️")}</span>
+      <summary>${favBtn("ai:" + m.name, i)}<span class="emoji">${esc(m.emoji || "🍽️")}</span>
         <span><span class="day-label">Tag ${i + 1}</span><br><span class="title">${esc(m.name)}</span><br>
         <span class="meta">⏱ ${+m.minutes || "?"} Min</span><br>
         ${m.uses.map((u) => `<span class="tag have">${esc(u)}</span>`).join("")}${m.missing.map((u) => `<span class="tag miss">+ ${esc(u)}</span>`).join("")}</span>
@@ -515,4 +646,5 @@ if (sync.session()) {
 
 // ---------- Start ----------
 renderChips();
+renderFavorites();
 go(state.view || "home");

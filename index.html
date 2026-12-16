@@ -28,7 +28,12 @@
     <section id="view-home" class="view active">
       <div class="hero">
         <h2>Was kochst du heute?</h2>
-        <p>Wähle, wie du planen willst. Du kannst jederzeit unten zwischen den Modi wechseln.</p>
+        <p>Wähle, wie du planen willst. Mit ♡ bei einem Rezept pinnst du es hier oben an.</p>
+      </div>
+
+      <div id="favorites" class="hidden">
+        <h3 class="section-title">❤️ Deine Favoriten</h3>
+        <div id="fav-list" class="fav-list"></div>
       </div>
 
       <div class="modes">
@@ -244,6 +249,7 @@
     <button data-go="settings"><span>⚙️</span>Einstellungen</button>
   </nav>
 
+  <dialog id="fav-dialog" class="dialog"><div id="fav-dialog-body"></div></dialog>
   <div id="toast" class="toast"></div>
   <script type="module" src="js/app.js"></script>
 </body>
