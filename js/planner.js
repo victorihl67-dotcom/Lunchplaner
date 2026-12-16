@@ -1,0 +1,188 @@
+import { INGREDIENTS, RECIPES, STORES } from "./data.js";
+
+const norm = (s) =>
+  s.toLowerCase().trim()
+    .replace(/ä/g, "ae").replace(/ö/g, "oe").replace(/ü/g, "ue").replace(/ß/g, "ss")
+    .replace(/[^a-z0-9 ]/g, "");
+
+// Freitext -> Zutaten-ID (oder null)
+const LOOKUP = new Map();
+for (const [id, ing] of Object.entries(INGREDIENTS)) {
+  LOOKUP.set(norm(id), id);
+  LOOKUP.set(norm(ing.name), id);
+  for (const s of ing.syn) LOOKUP.set(norm(s), id);
+}
+
+export function matchIngredient(text) {
+  const n = norm(text);
+  if (!n) return null;
+  if (LOOKUP.has(n)) return LOOKUP.get(n);
+  // Plural/Teilwörter: "rote zwiebeln", "frische champignons"
+  for (const [key, id] of LOOKUP) {
+    if (key.length >= 4 && (n.includes(key) || key.includes(n) && n.length >= 4)) return id;
+  }
+  return null;
+}
+
+export function ingredientSuggestions() {
+  return Object.entries(INGREDIENTS)
+    .filter(([, i]) => !i.staple)
+    .map(([id, i]) => ({ id, name: i.name }))
+    .sort((a, b) => a.name.localeCompare(b.name, "de"));
+}
+
+function dietOk(r, diet) {
+  if (diet === "veg") return r.veg;
+  if (diet === "vegan") return r.vegan;
+  if (diet === "nofish") return !r.fish;
+  return true;
+}
+
+const isAvailable = (id, have, staplesAtHome) =>
+  have.has(id) || (staplesAtHome && INGREDIENTS[id].staple);
+
+// Kosten einer Bedarfsliste {id: menge} in einem Laden, gerundet auf ganze Packungen.
+export function costOf(need, storeId) {
+  const f = STORES[storeId]?.factor ?? 1;
+  let total = 0;
+  const items = [];
+  for (const [id, amount] of Object.entries(need)) {
+    const ing = INGREDIENTS[id];
+    const packs = Math.max(1, Math.ceil(amount / ing.pack - 1e-9));
+    const price = packs * ing.price * f;
+    total += price;
+    items.push({ id, name: ing.name, amount, unit: ing.unit, packs, pack: ing.pack, price });
+  }
+  items.sort((a, b) => a.name.localeCompare(b.name, "de"));
+  return { total, items };
+}
+
+function addNeed(need, recipe, persons, skip) {
+  const next = { ...need };
+  for (const [id, amt] of Object.entries(recipe.ing)) {
+    if (skip(id)) continue;
+    next[id] = (next[id] || 0) + amt * persons;
+  }
+  return next;
+}
+
+// ---------- Modus 1: Kühlschrank ----------
+export function fridgeAnalysis({ have, days, persons, diet, staplesAtHome, storeId }) {
+  const haveSet = new Set(have);
+  const pool = RECIPES.filter((r) => dietOk(r, diet));
+  const mainOf = (r) => Object.keys(r.ing).filter((id) => !(staplesAtHome && INGREDIENTS[id].staple));
+
+  const scored = pool.map((r) => {
+    const main = mainOf(r);
+    const used = main.filter((id) => haveSet.has(id));
+    const missing = main.filter((id) => !haveSet.has(id) && !r.opt.has(id));
+    return { recipe: r, used, missing };
+  });
+
+  const readyNow = scored.filter((s) => s.missing.length === 0 && s.used.length > 0)
+    .sort((a, b) => b.used.length - a.used.length);
+  const almost = scored.filter((s) => s.missing.length > 0 && s.missing.length <= 2 && s.used.length > 0)
+    .sort((a, b) => a.missing.length - b.missing.length || b.used.length - a.used.length);
+
+  // Plan: erst was den Kühlschrank am meisten nutzt, dann was mit Zugekauftem weiter geht.
+  const plan = [];
+  const bought = new Set();
+  const usedIds = new Set();
+  const remaining = [...scored];
+  for (let d = 0; d < days && remaining.length; d++) {
+    let best = null;
+    for (const s of remaining) {
+      const r = s.recipe;
+      const main = mainOf(r);
+      const fromFridge = main.filter((id) => haveSet.has(id) && !usedIds.has(id)).length;
+      const reuse = main.filter((id) => (haveSet.has(id) && usedIds.has(id)) || bought.has(id)).length;
+      const miss = main.filter((id) => !haveSet.has(id) && !bought.has(id) && !r.opt.has(id)).length;
+      const score = fromFridge * 3 + reuse * 1.5 - miss * 2;
+      if (!best || score > best.score) best = { s, score };
+    }
+    const r = best.s.recipe;
+    plan.push(r);
+    remaining.splice(remaining.indexOf(best.s), 1);
+    for (const id of Object.keys(r.ing)) {
+      if (haveSet.has(id)) usedIds.add(id);
+      else if (!r.opt.has(id)) bought.add(id);
+    }
+  }
+
+  let need = {};
+  for (const r of plan) need = addNeed(need, r, persons, (id) => isAvailable(id, haveSet, staplesAtHome) || r.opt.has(id));
+  const shopping = costOf(need, storeId);
+  const unused = have.filter((id) => !plan.some((r) => id in r.ing));
+
+  return { readyNow, almost, plan, shopping, unused };
+}
+
+// ---------- Modus 2: Budget ----------
+// goal "cheap": so günstig wie möglich. goal "budget": abwechslungsreich, Budget als Obergrenze.
+export function budgetPlan({ days, persons, budget, diet, staplesAtHome, storeId, seed = 1, goal = "budget" }) {
+  const rand = mulberry32(seed * 7919);
+  const pool = RECIPES.filter((r) => dietOk(r, diet));
+  const skip = (id) => staplesAtHome && INGREDIENTS[id].staple;
+  const plan = [];
+  let need = {};
+  let current = 0;
+  const avail = [...pool];
+
+  for (let d = 0; d < days; d++) {
+    if (!avail.length) avail.push(...pool.filter((r) => !plan.slice(-3).includes(r)));
+    const cands = avail.map((r) => {
+      const next = addNeed(need, r, persons, skip);
+      return { r, next, marginal: costOf(next, storeId).total - current };
+    }).sort((a, b) => a.marginal - b.marginal);
+
+    let pick;
+    if (goal === "cheap") {
+      // Etwas Zufall unter den günstigsten, damit "Andere Gerichte" Abwechslung bringt
+      const top = cands.slice(0, Math.min(3, cands.length));
+      pick = top[Math.floor(rand() * top.length)];
+    } else {
+      // Was nach diesem Gericht übrig bleibt, muss für die restlichen Tage
+      // (geschätzt mit dem günstigsten Grenzpreis) noch reichen.
+      const restDays = days - d - 1;
+      const reserve = restDays * cands[0].marginal * 0.9;
+      const feasible = cands.filter((c) => current + c.marginal + reserve <= budget);
+      if (feasible.length) {
+        // Zufällig, leicht bevorzugt: Zutaten wiederverwenden (weniger Reste)
+        const weights = feasible.map((c) => 1 / (0.5 + Math.max(0, c.marginal)));
+        let x = rand() * weights.reduce((a, b) => a + b, 0);
+        pick = feasible.find((c, i) => (x -= weights[i]) <= 0) || feasible[0];
+      } else {
+        pick = cands[0];
+      }
+    }
+    plan.push(pick.r);
+    need = pick.next;
+    current = costOf(need, storeId).total;
+    avail.splice(avail.indexOf(pick.r), 1);
+  }
+
+  const shopping = costOf(need, storeId);
+  const compare = Object.keys(STORES)
+    .map((id) => ({ id, name: STORES[id].name, total: costOf(need, id).total }))
+    .sort((a, b) => a.total - b.total);
+  return { plan, shopping, compare, overBudget: shopping.total > budget + 0.005, perMeal: shopping.total / Math.max(1, days * persons) };
+}
+
+function mulberry32(a) {
+  return function () {
+    a |= 0; a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+export function fmtAmount(amount, unit) {
+  if (unit === "g" || unit === "ml") {
+    if (amount >= 1000) return `${(amount / 1000).toLocaleString("de-DE", { maximumFractionDigits: 1 })} ${unit === "g" ? "kg" : "l"}`;
+    return `${Math.round(amount)} ${unit}`;
+  }
+  return `${amount.toLocaleString("de-DE", { maximumFractionDigits: 1 })} ${unit}`;
+}
+
+export const euro = (n) => n.toLocaleString("de-DE", { style: "currency", currency: "EUR" });

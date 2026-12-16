@@ -1,0 +1,422 @@
+import { INGREDIENTS, STORES } from "./data.js";
+import { matchIngredient, ingredientSuggestions, fridgeAnalysis, budgetPlan, fmtAmount, euro } from "./planner.js";
+
+export const VERSION = "1.0.0";
+const KEY = "lunchplaner:v1";
+
+// ---------- Zustand ----------
+const defaults = {
+  fridge: [], // {name, id|null}
+  fridgeOpts: { days: 3, persons: 1, diet: "all", store: "aldi" },
+  budgetOpts: { days: 5, persons: 1, budget: 30, diet: "all", store: "aldi", goal: "budget", seed: 1 },
+  settings: { apiKey: "", staples: true },
+  checked: {},
+  view: "home",
+};
+let state = load();
+
+function load() {
+  try {
+    const s = JSON.parse(localStorage.getItem(KEY));
+    if (!s) return structuredClone(defaults);
+    return { ...structuredClone(defaults), ...s,
+      fridgeOpts: { ...defaults.fridgeOpts, ...s.fridgeOpts },
+      budgetOpts: { ...defaults.budgetOpts, ...s.budgetOpts },
+      settings: { ...defaults.settings, ...s.settings } };
+  } catch { return structuredClone(defaults); }
+}
+const save = () => localStorage.setItem(KEY, JSON.stringify(state));
+
+const $ = (s, el = document) => el.querySelector(s);
+const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+function toast(msg, ms = 2600) {
+  const t = $("#toast");
+  t.textContent = msg;
+  t.classList.add("show");
+  clearTimeout(toast._t);
+  toast._t = setTimeout(() => t.classList.remove("show"), ms);
+}
+
+// ---------- Navigation ----------
+function go(view) {
+  state.view = view;
+  save();
+  $$(".view").forEach((v) => v.classList.toggle("active", v.id === `view-${view}`));
+  $$(".tabbar button").forEach((b) => b.classList.toggle("active", b.dataset.go === view));
+  window.scrollTo({ top: 0 });
+  if (view === "fridge") updateAiHint();
+}
+$$("[data-go]").forEach((b) => b.addEventListener("click", () => go(b.dataset.go)));
+
+// ---------- Installation ----------
+const isStandalone = matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
+const ua = navigator.userAgent;
+const isIOS = /iPad|iPhone|iPod/.test(ua) || (ua.includes("Macintosh") && navigator.maxTouchPoints > 1);
+const isAndroid = /Android/.test(ua);
+
+function showOS(os) {
+  $$("[data-os]").forEach((b) => b.classList.toggle("active", b.dataset.os === os));
+  $$("[data-os-steps]").forEach((d) => d.classList.toggle("active", d.dataset.osSteps === os));
+}
+$$("[data-os]").forEach((b) => b.addEventListener("click", () => showOS(b.dataset.os)));
+showOS(isIOS ? "ios" : isAndroid ? "android" : "desktop");
+if (isStandalone) {
+  $("#install-card").classList.add("hidden");
+  $("#installed-card").classList.remove("hidden");
+}
+
+let deferredPrompt = null;
+window.addEventListener("beforeinstallprompt", (e) => {
+  e.preventDefault();
+  deferredPrompt = e;
+  $("#install-btn").classList.remove("hidden");
+});
+$("#install-btn").addEventListener("click", async () => {
+  if (!deferredPrompt) return;
+  deferredPrompt.prompt();
+  await deferredPrompt.userChoice;
+  deferredPrompt = null;
+  $("#install-btn").classList.add("hidden");
+});
+window.addEventListener("appinstalled", () => toast("Installiert! Du findest die App jetzt auf dem Homebildschirm."));
+
+if ("serviceWorker" in navigator) {
+  navigator.serviceWorker.register("sw.js").catch(() => {});
+}
+
+// ---------- Gemeinsame Formular-Teile ----------
+const DIETS = { all: "Alles", veg: "Vegetarisch", vegan: "Vegan", nofish: "Kein Fisch" };
+$$(".diet-select").forEach((s) => (s.innerHTML = Object.entries(DIETS).map(([k, v]) => `<option value="${k}">${v}</option>`).join("")));
+$$(".store-select").forEach((s) => (s.innerHTML = Object.entries(STORES).map(([k, v]) => `<option value="${k}">${v.name}</option>`).join("")));
+$("#ing-list").innerHTML = ingredientSuggestions().map((i) => `<option value="${esc(i.name)}">`).join("");
+
+$$(".stepper").forEach((st) => {
+  const input = $(`#${st.dataset.target}`);
+  const [minus, plus] = $$("button", st);
+  const clamp = (v) => Math.min(+input.max, Math.max(+input.min, v));
+  minus.addEventListener("click", () => { input.value = clamp(+input.value - 1); input.dispatchEvent(new Event("change")); });
+  plus.addEventListener("click", () => { input.value = clamp(+input.value + 1); input.dispatchEvent(new Event("change")); });
+});
+
+function bindOpts(prefix, opts, fields) {
+  for (const f of fields) {
+    const el = $(`#${prefix}-${f}`);
+    el.value = opts[f];
+    el.addEventListener("change", () => {
+      opts[f] = el.type === "number" ? Math.max(+el.min || 0, +el.value || 0) : el.value;
+      save();
+    });
+  }
+}
+bindOpts("f", state.fridgeOpts, ["days", "persons", "diet", "store"]);
+bindOpts("b", state.budgetOpts, ["days", "persons", "budget", "diet", "store", "goal"]);
+
+// ---------- Kühlschrank: Zutaten ----------
+function addItems(names, source = "manual") {
+  let added = 0;
+  for (const raw of names) {
+    const name = raw.trim();
+    if (!name) continue;
+    const id = matchIngredient(name);
+    const exists = state.fridge.some((x) => (id && x.id === id) || x.name.toLowerCase() === name.toLowerCase());
+    if (exists) continue;
+    state.fridge.push({ name: id && source === "manual" ? INGREDIENTS[id].name : name, id });
+    added++;
+  }
+  save();
+  renderChips();
+  return added;
+}
+
+function renderChips() {
+  const el = $("#chips");
+  el.innerHTML = state.fridge.map((x, i) =>
+    `<span class="chip ${x.id ? "" : "unknown"}" title="${x.id ? "" : "Nicht in der Rezeptsammlung, wird nur bei „Mit KI planen“ berücksichtigt"}">${esc(x.name)}<button aria-label="${esc(x.name)} entfernen" data-rm="${i}">×</button></span>`
+  ).join("") || `<p class="muted small">Noch nichts eingetragen.</p>`;
+  $("#clear-fridge").classList.toggle("hidden", state.fridge.length === 0);
+}
+$("#chips").addEventListener("click", (e) => {
+  const i = e.target.dataset.rm;
+  if (i === undefined) return;
+  state.fridge.splice(+i, 1);
+  save();
+  renderChips();
+});
+$("#clear-fridge").addEventListener("click", () => {
+  state.fridge = [];
+  save();
+  renderChips();
+  $("#fridge-results").innerHTML = "";
+});
+$("#add-form").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const input = $("#add-input");
+  addItems(input.value.split(/[,;\n]/));
+  input.value = "";
+});
+
+// ---------- Kühlschrank: Foto ----------
+async function handlePhoto(file) {
+  if (!file) return;
+  const status = $("#photo-status");
+  if (!state.settings.apiKey) {
+    status.innerHTML = `Für die Foto-Erkennung brauchst du einen API-Key. <a href="#" data-goto-settings>Jetzt eintragen</a>, oder tippe die Zutaten einfach unten ein.`;
+    return;
+  }
+  status.innerHTML = `<span class="spinner"></span> Foto wird analysiert …`;
+  try {
+    const { resizeImage, analyzeFridgePhoto } = await import("./ai.js");
+    const b64 = await resizeImage(file);
+    const items = await analyzeFridgePhoto(state.settings.apiKey, b64);
+    const names = items.map((x) => (x.id !== "andere" && INGREDIENTS[x.id] ? INGREDIENTS[x.id].name : x.name));
+    const n = addItems(names, "photo");
+    status.textContent = items.length
+      ? `${items.length} Lebensmittel erkannt, ${n} neu hinzugefügt. Prüf die Liste und ergänze, was fehlt.`
+      : "Auf dem Foto wurde nichts Essbares erkannt. Versuch es mit mehr Licht oder näher dran.";
+  } catch (e) {
+    const { friendlyError } = await import("./ai.js").catch(() => ({ friendlyError: (x) => x.message }));
+    status.textContent = "Fehler: " + friendlyError(e);
+  }
+}
+$("#photo-camera").addEventListener("change", (e) => { handlePhoto(e.target.files[0]); e.target.value = ""; });
+$("#photo-file").addEventListener("change", (e) => { handlePhoto(e.target.files[0]); e.target.value = ""; });
+document.addEventListener("click", (e) => {
+  if (e.target.matches("[data-goto-settings]")) { e.preventDefault(); go("settings"); $("#api-key").focus(); }
+});
+
+function updateAiHint() {
+  $("#fridge-ai-hint").innerHTML = state.settings.apiKey
+    ? "„Mit KI planen“ erfindet passende Gerichte frei, auch mit Zutaten, die nicht in der eingebauten Sammlung sind (kostet ein paar Cent)."
+    : `„Mit KI planen“ braucht einen API-Key (<a href="#" data-goto-settings>Einstellungen</a>). Ohne Key nutzt die App die eingebaute Rezeptsammlung.`;
+}
+
+// ---------- Rendering-Helfer ----------
+function ingList(recipe, persons, haveSet) {
+  return Object.entries(recipe.ing).map(([id, amt]) => {
+    const ing = INGREDIENTS[id];
+    const have = haveSet?.has(id) || (state.settings.staples && ing.staple);
+    const note = haveSet ? (have ? " ✓" : recipe.opt.has(id) ? " <span class='muted'>(optional)</span>" : " <span class='muted'>(kaufen)</span>") : "";
+    return `<li>${fmtAmount(amt * persons, ing.unit)} ${esc(ing.name)}${note}</li>`;
+  }).join("");
+}
+
+function recipeCard(r, { persons, haveSet, label, extra = "" }) {
+  return `<details class="recipe">
+    <summary>
+      <span class="emoji">${r.emoji}</span>
+      <span>${label ? `<span class="day-label">${label}</span><br>` : ""}<span class="title">${esc(r.name)}</span>
+      <br><span class="meta">⏱ ${r.time} Min${r.veg ? " · 🌱" : ""}</span>${extra}</span>
+    </summary>
+    <div class="body">
+      <b>Zutaten (${persons} ${persons === 1 ? "Person" : "Personen"})</b>
+      <ul>${ingList(r, persons, haveSet)}</ul>
+      <b>Zubereitung</b>
+      <ol>${r.steps.map((s) => `<li>${esc(s)}</li>`).join("")}</ol>
+    </div>
+  </details>`;
+}
+
+function shoppingList(items, listKey) {
+  const checked = (state.checked[listKey] ||= {});
+  const total = items.reduce((s, i) => s + i.price, 0);
+  return `<ul class="shop" data-list="${listKey}">
+    ${items.map((i) => `<li class="${checked[i.id] ? "done" : ""}">
+      <input type="checkbox" data-item="${i.id}" ${checked[i.id] ? "checked" : ""} aria-label="${esc(i.name)} abhaken">
+      <span class="name">${esc(i.name)}<span class="qty">${i.packs}× ${fmtAmount(i.pack, i.unit)} (brauchst ${fmtAmount(i.amount, i.unit)})</span></span>
+      <span class="price">${euro(i.price)}</span>
+    </li>`).join("")}
+  </ul>
+  <div class="total"><span>Geschätzt gesamt</span><span>${euro(total)}</span></div>`;
+}
+document.addEventListener("change", (e) => {
+  const cb = e.target;
+  if (!cb.matches(".shop input[type=checkbox]")) return;
+  const key = cb.closest(".shop").dataset.list;
+  (state.checked[key] ||= {})[cb.dataset.item] = cb.checked;
+  cb.closest("li").classList.toggle("done", cb.checked);
+  save();
+});
+
+// ---------- Kühlschrank: Auswertung ----------
+$("#fridge-go").addEventListener("click", () => {
+  const known = state.fridge.filter((x) => x.id).map((x) => x.id);
+  const out = $("#fridge-results");
+  if (!known.length) {
+    out.innerHTML = `<div class="card warn">Trag erst ein paar Zutaten ein oder mach ein Foto.${state.fridge.length ? " Deine Einträge sind nicht in der Rezeptsammlung, probier „Mit KI planen“." : ""}</div>`;
+    return;
+  }
+  const o = state.fridgeOpts;
+  const res = fridgeAnalysis({ have: known, days: o.days, persons: o.persons, diet: o.diet, staplesAtHome: state.settings.staples, storeId: o.store });
+  const haveSet = new Set(known);
+  state.checked.fridge = {};
+  save();
+
+  let html = "";
+  html += `<h3 class="section-title">✅ Sofort kochbar (${res.readyNow.length})</h3>`;
+  html += res.readyNow.length
+    ? res.readyNow.slice(0, 6).map((s) => recipeCard(s.recipe, { persons: o.persons, haveSet })).join("")
+    : `<p class="muted">Mit dem, was da ist, geht noch kein ganzes Gericht. Schau bei „Fast kochbar“.</p>`;
+
+  if (res.almost.length) {
+    html += `<h3 class="section-title">🛒 Fast kochbar (1–2 Zutaten fehlen)</h3>`;
+    html += res.almost.slice(0, 6).map((s) => recipeCard(s.recipe, {
+      persons: o.persons, haveSet,
+      extra: `<br>${s.missing.map((id) => `<span class="tag miss">+ ${esc(INGREDIENTS[id].name)}</span>`).join("")}`,
+    })).join("");
+  }
+
+  html += `<h3 class="section-title">📅 Dein Plan für ${o.days} ${o.days === 1 ? "Tag" : "Tage"}</h3>`;
+  html += res.plan.map((r, i) => recipeCard(r, { persons: o.persons, haveSet, label: `Tag ${i + 1}` })).join("");
+
+  html += `<div class="card"><h3>🧾 Das musst du noch kaufen (${STORES[o.store].name})</h3>`;
+  html += res.shopping.items.length ? shoppingList(res.shopping.items, "fridge") : `<p>Nichts! Du hast alles für den Plan. 🎉</p>`;
+  html += `<p class="muted small">Preise sind Schätzwerte. ${state.settings.staples ? "Grundvorrat (Salz, Öl, Gewürze …) ist als vorhanden angenommen." : ""}</p></div>`;
+
+  if (res.unused.length) {
+    html += `<p class="muted small">Nicht im Plan verwendet: ${res.unused.map((id) => esc(INGREDIENTS[id].name)).join(", ")}.</p>`;
+  }
+  const unknown = state.fridge.filter((x) => !x.id);
+  if (unknown.length) {
+    html += `<p class="muted small">Nicht in der Rezeptsammlung: ${unknown.map((x) => esc(x.name)).join(", ")}. „Mit KI planen“ berücksichtigt auch diese.</p>`;
+  }
+  out.innerHTML = html;
+  out.scrollIntoView({ behavior: "smooth", block: "start" });
+});
+
+$("#fridge-ai").addEventListener("click", async () => {
+  const out = $("#fridge-results");
+  if (!state.settings.apiKey) { go("settings"); toast("Bitte zuerst einen API-Key eintragen."); return; }
+  if (!state.fridge.length) { out.innerHTML = `<div class="card warn">Trag erst ein paar Zutaten ein oder mach ein Foto.</div>`; return; }
+  const btn = $("#fridge-ai");
+  btn.disabled = true;
+  out.innerHTML = `<div class="card"><span class="spinner"></span> Die KI plant deine Mahlzeiten … (dauert meist 15–40 Sekunden)</div>`;
+  out.scrollIntoView({ behavior: "smooth", block: "start" });
+  try {
+    const { aiFridgePlan } = await import("./ai.js");
+    const o = state.fridgeOpts;
+    const res = await aiFridgePlan(state.settings.apiKey, {
+      items: state.fridge.map((x) => x.name), days: o.days, persons: o.persons, diet: o.diet, staplesAtHome: state.settings.staples,
+    });
+    let html = `<h3 class="section-title">✨ KI-Plan für ${o.days} ${o.days === 1 ? "Tag" : "Tage"}</h3>`;
+    html += res.meals.map((m, i) => `<details class="recipe">
+      <summary><span class="emoji">${esc(m.emoji || "🍽️")}</span>
+        <span><span class="day-label">Tag ${i + 1}</span><br><span class="title">${esc(m.name)}</span><br>
+        <span class="meta">⏱ ${+m.minutes || "?"} Min</span><br>
+        ${m.uses.map((u) => `<span class="tag have">${esc(u)}</span>`).join("")}${m.missing.map((u) => `<span class="tag miss">+ ${esc(u)}</span>`).join("")}</span>
+      </summary>
+      <div class="body"><b>Zubereitung</b><ol>${m.steps.map((s) => `<li>${esc(s)}</li>`).join("")}</ol></div>
+    </details>`).join("");
+    html += `<div class="card"><h3>🧾 Einkaufsliste</h3>`;
+    html += res.shopping.length
+      ? `<ul class="shop" data-list="ai">${res.shopping.map((s, i) => `<li><input type="checkbox" data-item="${i}"><span class="name">${esc(s.name)}<span class="qty">${esc(s.amount)}</span></span></li>`).join("")}</ul>`
+      : `<p>Nichts! Du hast alles. 🎉</p>`;
+    html += `</div>`;
+    if (res.tip) html += `<div class="card ok">💡 ${esc(res.tip)}</div>`;
+    state.checked.ai = {};
+    save();
+    out.innerHTML = html;
+  } catch (e) {
+    const { friendlyError } = await import("./ai.js").catch(() => ({ friendlyError: (x) => x.message }));
+    out.innerHTML = `<div class="card warn">Fehler: ${esc(friendlyError(e))}</div>`;
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+// ---------- Budget ----------
+function renderBudget() {
+  const o = state.budgetOpts;
+  const res = budgetPlan({ days: o.days, persons: o.persons, budget: o.budget, diet: o.diet, staplesAtHome: state.settings.staples, storeId: o.store, seed: o.seed, goal: o.goal });
+  const store = STORES[o.store].name;
+  const left = o.budget - res.shopping.total;
+  let html = `<div class="card ${res.overBudget ? "warn" : "ok"}">
+    <div class="summary">
+      <div><b>${euro(res.shopping.total)}</b><span>geschätzt bei ${store}</span></div>
+      <div><b>${euro(o.budget)}</b><span>dein Budget</span></div>
+      <div><b>${euro(res.perMeal)}</b><span>pro Portion</span></div>
+    </div>
+    <p class="small" style="margin:10px 0 0">${res.overBudget
+      ? `⚠️ Das sind etwa ${euro(-left)} über Budget. ${o.goal === "cheap" ? "Das ist schon der günstigste Plan, den die App findet. Versuch weniger Tage, einen Discounter oder „Alles“ bei Ernährung." : "Stell das Ziel auf „Möglichst billig“ oder wähl einen Discounter."}`
+      : `👍 Passt ins Budget, etwa ${euro(left)} bleiben übrig.`}</p>
+  </div>`;
+
+  html += `<h3 class="section-title">📅 Dein Plan</h3>`;
+  html += res.plan.map((r, i) => recipeCard(r, { persons: o.persons, label: `Tag ${i + 1}` })).join("");
+  html += `<button id="budget-reroll" class="btn" style="width:100%;margin-bottom:14px">🎲 Andere Gerichte vorschlagen</button>`;
+
+  html += `<div class="card"><h3>🧾 Einkaufsliste für ${store}</h3>${shoppingList(res.shopping.items, "budget")}
+    <p class="muted small">Ganze Packungen gerechnet, Reste bleiben für später. ${state.settings.staples ? "Grundvorrat (Salz, Öl, Gewürze …) ist als vorhanden angenommen." : ""}</p></div>`;
+
+  html += `<div class="card"><h3>🏪 Gleicher Einkauf in anderen Läden</h3><table class="compare">
+    ${res.compare.map((c) => `<tr class="${c.id === o.store ? "sel" : ""}"><td>${c.name}${c.id === o.store ? " (gewählt)" : ""}</td><td>${euro(c.total)}</td></tr>`).join("")}
+  </table><p class="muted small">Schätzwerte. Discounter (Aldi, Lidl) sind bei Eigenmarken fast immer am günstigsten.</p></div>`;
+
+  $("#budget-results").innerHTML = html;
+  $("#budget-reroll").addEventListener("click", () => {
+    o.seed = (o.seed || 1) + 1;
+    state.checked.budget = {};
+    save();
+    renderBudget();
+  });
+}
+$("#budget-go").addEventListener("click", () => {
+  state.checked.budget = {};
+  state.budgetOpts.seed = 1;
+  save();
+  renderBudget();
+  $("#budget-results").scrollIntoView({ behavior: "smooth", block: "start" });
+});
+
+// ---------- Einstellungen ----------
+$("#api-key").value = state.settings.apiKey;
+function keyStatus() {
+  $("#api-key-status").textContent = state.settings.apiKey ? "✓ Key ist gespeichert (nur auf diesem Gerät)." : "Kein Key gespeichert. Die App funktioniert trotzdem, nur ohne Foto-Erkennung.";
+}
+keyStatus();
+$("#api-key-save").addEventListener("click", () => {
+  const v = $("#api-key").value.trim();
+  if (v && !v.startsWith("sk-ant-")) { toast("Das sieht nicht wie ein Anthropic-Key aus (beginnt mit sk-ant-)."); return; }
+  state.settings.apiKey = v;
+  save();
+  keyStatus();
+  toast(v ? "API-Key gespeichert." : "API-Key entfernt.");
+});
+$("#staples").checked = state.settings.staples;
+$("#staples").addEventListener("change", (e) => { state.settings.staples = e.target.checked; save(); });
+
+$("#export").addEventListener("click", () => {
+  const data = { ...state, settings: { ...state.settings, apiKey: "" }, exportedAt: new Date().toISOString(), app: "lunchplaner" };
+  const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = `lunchplaner-backup-${new Date().toISOString().slice(0, 10)}.json`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  toast("Backup gespeichert (ohne API-Key).");
+});
+$("#import").addEventListener("change", async (e) => {
+  const file = e.target.files[0];
+  e.target.value = "";
+  if (!file) return;
+  try {
+    const data = JSON.parse(await file.text());
+    if (data.app !== "lunchplaner") throw new Error();
+    const apiKey = state.settings.apiKey;
+    localStorage.setItem(KEY, JSON.stringify({ ...data, settings: { ...data.settings, apiKey } }));
+    location.reload();
+  } catch {
+    toast("Das ist keine gültige Lunchplaner-Backup-Datei.");
+  }
+});
+$("#reset").addEventListener("click", () => {
+  if (!confirm("Wirklich alle Daten auf diesem Gerät löschen (inkl. API-Key)?")) return;
+  localStorage.removeItem(KEY);
+  location.reload();
+});
+$("#version").textContent = VERSION;
+
+// ---------- Start ----------
+renderChips();
+go(state.view || "home");

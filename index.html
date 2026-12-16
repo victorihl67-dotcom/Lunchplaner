@@ -1,0 +1,219 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Lunchplaner</title>
+  <meta name="description" content="Kühlschrank fotografieren oder eintragen und sehen, was du kochen kannst, oder einen Essensplan mit Einkaufsliste für dein Budget erstellen.">
+  <meta name="theme-color" content="#2f7d4f">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon-192.png" type="image/png">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="Lunchplaner">
+  <link rel="stylesheet" href="css/styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <span class="logo">🥗</span>
+    <h1>Lunchplaner</h1>
+  </header>
+
+  <main>
+    <!-- ================= START ================= -->
+    <section id="view-home" class="view active">
+      <div class="hero">
+        <h2>Was kochst du heute?</h2>
+        <p>Wähle, wie du planen willst. Du kannst jederzeit unten zwischen den Modi wechseln.</p>
+      </div>
+
+      <div class="modes">
+        <button class="mode-card fridge" data-go="fridge">
+          <span class="mode-emoji">🧊</span>
+          <span class="mode-title">Kühlschrank-Modus</span>
+          <span class="mode-text">Foto vom Kühlschrank machen oder Zutaten eintippen. Du siehst, was du sofort kochen kannst und was für deine Tage noch fehlt.</span>
+        </button>
+        <button class="mode-card budget" data-go="budget">
+          <span class="mode-emoji">💶</span>
+          <span class="mode-title">Budget-Modus</span>
+          <span class="mode-text">Essensplan für 5 Tage mit Einkaufsliste für dein Budget und deinen Supermarkt.</span>
+        </button>
+      </div>
+
+      <div id="install-card" class="card install">
+        <h3>📲 Als App auf den Homebildschirm</h3>
+        <p class="muted">Einmal hinzufügen, dann startet der Lunchplaner wie eine normale App, ohne Browserleiste und auch offline.</p>
+        <div class="segmented" role="tablist">
+          <button data-os="ios" role="tab">iPhone / iPad</button>
+          <button data-os="android" role="tab">Android</button>
+          <button data-os="desktop" role="tab">Computer</button>
+        </div>
+        <div class="os-steps" data-os-steps="ios">
+          <ol>
+            <li>Öffne diese Seite in <b>Safari</b>.</li>
+            <li>Tippe unten auf das <b>Teilen-Symbol</b> <span class="ico">⬆︎</span> (Quadrat mit Pfeil nach oben).</li>
+            <li>Scrolle etwas nach unten und tippe auf <b>„Zum Home-Bildschirm“</b>.</li>
+            <li>Tippe oben rechts auf <b>„Hinzufügen“</b>. Fertig!</li>
+          </ol>
+        </div>
+        <div class="os-steps" data-os-steps="android">
+          <button id="install-btn" class="btn primary hidden">App jetzt installieren</button>
+          <ol>
+            <li>Öffne diese Seite in <b>Chrome</b>.</li>
+            <li>Tippe oben rechts auf das <b>Menü ⋮</b>.</li>
+            <li>Wähle <b>„App installieren“</b> oder <b>„Zum Startbildschirm hinzufügen“</b>.</li>
+            <li>Bestätige mit <b>„Installieren“</b>. Fertig!</li>
+          </ol>
+        </div>
+        <div class="os-steps" data-os-steps="desktop">
+          <ol>
+            <li>In Chrome oder Edge: Klicke rechts in der Adresszeile auf das <b>Installieren-Symbol</b> (Bildschirm mit Pfeil).</li>
+            <li>Bestätige mit <b>„Installieren“</b>.</li>
+          </ol>
+        </div>
+      </div>
+      <div id="installed-card" class="card ok hidden">✅ Du nutzt den Lunchplaner bereits als App.</div>
+    </section>
+
+    <!-- ================= KÜHLSCHRANK ================= -->
+    <section id="view-fridge" class="view">
+      <h2>🧊 Kühlschrank-Modus</h2>
+
+      <div class="card">
+        <h3>1. Was hast du da?</h3>
+        <div class="photo-row">
+          <label class="btn primary">
+            📷 Foto machen
+            <input id="photo-camera" type="file" accept="image/*" capture="environment" hidden>
+          </label>
+          <label class="btn">
+            🖼️ Bild auswählen
+            <input id="photo-file" type="file" accept="image/*" hidden>
+          </label>
+        </div>
+        <p id="photo-status" class="muted small"></p>
+
+        <form id="add-form" class="add-row" autocomplete="off">
+          <input id="add-input" list="ing-list" placeholder="z. B. Eier, Paprika, Nudeln …" enterkeyhint="done">
+          <button class="btn" type="submit">Hinzufügen</button>
+        </form>
+        <datalist id="ing-list"></datalist>
+        <p class="muted small">Tipp: Mehrere auf einmal mit Komma trennen.</p>
+
+        <div id="chips" class="chips"></div>
+        <button id="clear-fridge" class="link hidden">Alles entfernen</button>
+      </div>
+
+      <div class="card">
+        <h3>2. Wie lange und für wen?</h3>
+        <div class="grid2">
+          <label>Tage
+            <div class="stepper" data-target="f-days"><button type="button">−</button><input id="f-days" type="number" min="1" max="14" value="3"><button type="button">+</button></div>
+          </label>
+          <label>Personen
+            <div class="stepper" data-target="f-persons"><button type="button">−</button><input id="f-persons" type="number" min="1" max="8" value="1"><button type="button">+</button></div>
+          </label>
+          <label>Ernährung
+            <select id="f-diet" class="diet-select"></select>
+          </label>
+          <label>Einkaufen bei
+            <select id="f-store" class="store-select"></select>
+          </label>
+        </div>
+        <div class="actions">
+          <button id="fridge-go" class="btn primary big">Was kann ich kochen?</button>
+          <button id="fridge-ai" class="btn big">✨ Mit KI planen</button>
+        </div>
+        <p id="fridge-ai-hint" class="muted small"></p>
+      </div>
+
+      <div id="fridge-results"></div>
+    </section>
+
+    <!-- ================= BUDGET ================= -->
+    <section id="view-budget" class="view">
+      <h2>💶 Budget-Modus</h2>
+      <div class="card">
+        <div class="grid2">
+          <label>Tage
+            <div class="stepper" data-target="b-days"><button type="button">−</button><input id="b-days" type="number" min="1" max="14" value="5"><button type="button">+</button></div>
+          </label>
+          <label>Personen
+            <div class="stepper" data-target="b-persons"><button type="button">−</button><input id="b-persons" type="number" min="1" max="8" value="1"><button type="button">+</button></div>
+          </label>
+          <label>Budget (€)
+            <input id="b-budget" type="number" min="5" step="5" value="30" inputmode="decimal">
+          </label>
+          <label>Supermarkt
+            <select id="b-store" class="store-select"></select>
+          </label>
+          <label>Ernährung
+            <select id="b-diet" class="diet-select"></select>
+          </label>
+          <label>Ziel
+            <select id="b-goal">
+              <option value="budget">Abwechslung</option>
+              <option value="cheap">Möglichst billig</option>
+            </select>
+          </label>
+        </div>
+        <div class="actions">
+          <button id="budget-go" class="btn primary big">Plan erstellen</button>
+        </div>
+      </div>
+      <div id="budget-results"></div>
+    </section>
+
+    <!-- ================= EINSTELLUNGEN ================= -->
+    <section id="view-settings" class="view">
+      <h2>⚙️ Einstellungen</h2>
+
+      <div class="card">
+        <h3>KI für Foto-Analyse</h3>
+        <p class="muted small">Für die Foto-Erkennung und „Mit KI planen“ brauchst du einen eigenen API-Key von Anthropic (Claude). Den bekommst du unter <a href="https://console.anthropic.com/settings/keys" target="_blank" rel="noopener">console.anthropic.com</a>. Abgerechnet wird nach Nutzung, ein Foto kostet grob 1–3 Cent. Der Key bleibt nur auf diesem Gerät und wird direkt an Anthropic geschickt.</p>
+        <div class="add-row">
+          <input id="api-key" type="password" placeholder="sk-ant-…" autocomplete="off" spellcheck="false">
+          <button id="api-key-save" class="btn">Speichern</button>
+        </div>
+        <p id="api-key-status" class="muted small"></p>
+      </div>
+
+      <div class="card">
+        <h3>Grundvorrat</h3>
+        <label class="switch-row">
+          <input id="staples" type="checkbox" checked>
+          <span>Salz, Pfeffer, Öl, Zucker, Mehl, Brühe, Gewürze und Tomatenmark habe ich immer da</span>
+        </label>
+      </div>
+
+      <div class="card">
+        <h3>Daten</h3>
+        <p class="muted small">Alles wird nur in diesem Browser gespeichert. Mach ab und zu ein Backup.</p>
+        <div class="actions">
+          <button id="export" class="btn">⬇️ Backup speichern</button>
+          <label class="btn">⬆️ Backup laden<input id="import" type="file" accept="application/json,.json" hidden></label>
+          <button id="reset" class="btn danger">Alles löschen</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3>Über die Preise</h3>
+        <p class="muted small">Die Preise sind <b>Schätzwerte</b> auf Basis typischer Eigenmarken-Preise (Stand Ende 2026), keine Live-Preise. Für Rewe und Edeka wird ein Aufschlag geschätzt. Angebote und regionale Unterschiede sind nicht drin, rechne mit ±15 %.</p>
+      </div>
+      <p class="muted small center">Lunchplaner · Version <span id="version"></span></p>
+    </section>
+  </main>
+
+  <nav class="tabbar">
+    <button data-go="home" class="active"><span>🏠</span>Start</button>
+    <button data-go="fridge"><span>🧊</span>Kühlschrank</button>
+    <button data-go="budget"><span>💶</span>Budget</button>
+    <button data-go="settings"><span>⚙️</span>Einstellungen</button>
+  </nav>
+
+  <div id="toast" class="toast"></div>
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>
