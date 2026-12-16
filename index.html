@@ -7,6 +7,7 @@
   <meta name="description" content="Kühlschrank fotografieren oder eintragen und sehen, was du kochen kannst, oder einen Essensplan mit Einkaufsliste für dein Budget erstellen.">
   <meta name="theme-color" content="#fff8f1" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#17110d" media="(prefers-color-scheme: dark)">
+  <meta name="api-base" content="https://lunchplaner-api.onrender.com">
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icons/icon-192.png" type="image/png">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
@@ -20,6 +21,7 @@
   <header class="topbar">
     <span class="logo">🥗</span>
     <h1>Lunchplaner</h1>
+    <button id="profile-chip" class="profile-chip" data-go="settings">👤 Anmelden</button>
   </header>
 
   <main>
@@ -170,6 +172,31 @@
     <!-- ================= EINSTELLUNGEN ================= -->
     <section id="view-settings" class="view">
       <h2>⚙️ Einstellungen</h2>
+
+      <div class="card" id="profile-card">
+        <h3>👤 Profil</h3>
+        <div id="profile-out">
+          <p class="muted small">Mit einem Profil sind deine Zutaten, Einstellungen und Listen auf jedem Gerät gleich. Ohne Profil bleibt alles nur auf diesem Handy.</p>
+          <form id="profile-form" autocomplete="off">
+            <div class="grid2">
+              <label>Name<input id="p-name" maxlength="30" autocapitalize="words" required></label>
+              <label>PIN (4–8 Ziffern)<input id="p-pin" type="password" inputmode="numeric" pattern="[0-9]{4,8}" maxlength="8" required></label>
+            </div>
+            <div class="actions">
+              <button class="btn primary" type="submit" data-mode="login">Anmelden</button>
+              <button class="btn" type="submit" data-mode="register">Neues Profil</button>
+            </div>
+          </form>
+        </div>
+        <div id="profile-in" class="hidden">
+          <p>Angemeldet als <b id="p-who"></b>. <span id="p-sync" class="muted small"></span></p>
+          <div class="actions">
+            <button id="p-logout" class="btn">Abmelden</button>
+            <button id="p-delete" class="btn danger">Profil löschen</button>
+          </div>
+        </div>
+        <p id="p-status" class="muted small"></p>
+      </div>
 
       <div class="card">
         <h3>KI für Foto-Analyse</h3>

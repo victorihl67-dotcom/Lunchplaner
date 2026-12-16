@@ -1,7 +1,8 @@
 import { INGREDIENTS, STORES, PANTRY_OPTIONS, DEFAULT_PANTRY, DEVICES, DEFAULT_DEVICES, deviceCheck } from "./data.js";
+import * as sync from "./sync.js";
 import { matchIngredient, ingredientSuggestions, fridgeAnalysis, budgetPlan, fmtAmount, euro } from "./planner.js";
 
-export const VERSION = "1.3.0";
+export const VERSION = "1.4.0";
 const KEY = "lunchplaner:v1";
 
 // ---------- Zustand ----------
@@ -33,7 +34,17 @@ function migrateSettings(st) {
   }
   return st;
 }
-const save = () => localStorage.setItem(KEY, JSON.stringify(state));
+// Was mit dem Profil synchronisiert wird (ohne API-Key und aktuelle Ansicht)
+const syncData = () => ({ ...state, view: undefined, settings: { ...state.settings, apiKey: undefined } });
+const save = () => {
+  localStorage.setItem(KEY, JSON.stringify(state));
+  sync.schedulePush(syncData);
+};
+function applyRemote(data) {
+  const apiKey = state.settings.apiKey;
+  localStorage.setItem(KEY, JSON.stringify({ ...data, view: state.view, settings: { ...data.settings, apiKey } }));
+  location.reload();
+}
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -445,12 +456,62 @@ $("#import").addEventListener("change", async (e) => {
     toast("Das ist keine gültige Lunchplaner-Backup-Datei.");
   }
 });
-$("#reset").addEventListener("click", () => {
-  if (!confirm("Wirklich alle Daten auf diesem Gerät löschen (inkl. API-Key)?")) return;
+$("#reset").addEventListener("click", async () => {
+  if (!confirm("Wirklich alle Daten auf diesem Gerät löschen (inkl. API-Key)? Dein Profil auf dem Server bleibt erhalten.")) return;
+  await sync.signOut();
   localStorage.removeItem(KEY);
   location.reload();
 });
 $("#version").textContent = VERSION;
+
+// ---------- Profil ----------
+function renderProfile(msg = "") {
+  const s = sync.session();
+  $("#profile-out").classList.toggle("hidden", !!s);
+  $("#profile-in").classList.toggle("hidden", !s);
+  $("#profile-chip").textContent = s ? `👤 ${s.name}` : "👤 Anmelden";
+  if (s) $("#p-who").textContent = s.name;
+  $("#p-status").textContent = msg;
+}
+let submitMode = "login";
+$$("#profile-form [data-mode]").forEach((b) => b.addEventListener("click", () => (submitMode = b.dataset.mode)));
+$("#profile-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const name = $("#p-name").value.trim();
+  const pin = $("#p-pin").value.trim();
+  if (!/^\d{4,8}$/.test(pin)) { renderProfile("Die PIN muss aus 4 bis 8 Ziffern bestehen."); return; }
+  $$("#profile-form button").forEach((b) => (b.disabled = true));
+  const slow = setTimeout(() => renderProfile("Der Server wacht gerade auf, das kann bis zu einer Minute dauern …"), 4000);
+  renderProfile("Verbinde …");
+  try {
+    const remote = await sync.signIn(submitMode, name, pin, syncData());
+    $("#p-pin").value = "";
+    if (remote) { applyRemote(remote); return; }
+    renderProfile(submitMode === "register" ? "Profil angelegt, deine Daten sind gespeichert." : "Angemeldet.");
+    toast(`Hallo ${sync.session().name}!`);
+  } catch (err) {
+    renderProfile(err.message);
+  } finally {
+    clearTimeout(slow);
+    $$("#profile-form button").forEach((b) => (b.disabled = false));
+  }
+});
+$("#p-logout").addEventListener("click", async () => {
+  await sync.signOut();
+  renderProfile("Abgemeldet. Deine Daten bleiben auf diesem Handy.");
+});
+$("#p-delete").addEventListener("click", async () => {
+  if (!confirm("Profil und alle gespeicherten Daten auf dem Server löschen? Auf diesem Handy bleibt alles erhalten.")) return;
+  try { await sync.deleteAccount(); renderProfile("Profil gelöscht."); }
+  catch (err) { renderProfile(err.message); }
+});
+sync.onSyncStatus((st, msg) => {
+  $("#p-sync").textContent = st === "pending" ? "Speichert …" : st === "ok" ? "✓ Gespeichert" : `⚠️ Nicht gespeichert: ${msg}`;
+});
+renderProfile();
+if (sync.session()) {
+  sync.pullIfNewer().then((remote) => remote && applyRemote(remote)).catch(() => {});
+}
 
 // ---------- Start ----------
 renderChips();

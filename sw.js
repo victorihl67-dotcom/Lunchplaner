@@ -1,8 +1,8 @@
 // Offline-Cache. Bei Änderungen an der App die Version erhöhen.
-const CACHE = "lunchplaner-v1.3.0";
+const CACHE = "lunchplaner-v1.4.0";
 const FILES = [
   "./", "index.html", "css/styles.css", "manifest.webmanifest",
-  "js/app.js", "js/data.js", "js/planner.js", "js/ai.js", "vendor/anthropic-sdk.js",
+  "js/app.js", "js/data.js", "js/planner.js", "js/ai.js", "js/sync.js", "vendor/anthropic-sdk.js",
   "icons/icon-192.png", "icons/icon-512.png", "icons/apple-touch-icon.png",
 ];
 

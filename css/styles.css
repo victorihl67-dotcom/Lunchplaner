@@ -229,3 +229,9 @@ label > input, label > select, label > .stepper { margin-top: 4px; }
 .check input { width: 20px; height: 20px; min-height: 0; flex: none; accent-color: var(--accent); margin: 0; }
 #devices { grid-template-columns: 1fr; }
 .tip { background: var(--accent-soft); border-radius: 12px; padding: 8px 10px; margin: 8px 0 0; font-size: .9rem; }
+
+.profile-chip {
+  margin-left: auto; border: 0; background: var(--accent-soft); color: var(--text);
+  font: inherit; font-size: .85rem; font-weight: 600; padding: 7px 12px; border-radius: 999px; cursor: pointer;
+  max-width: 45vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
