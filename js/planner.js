@@ -195,3 +195,42 @@ export function fmtAmount(amount, unit) {
 }
 
 export const euro = (n) => n.toLocaleString("de-DE", { style: "currency", currency: "EUR" });
+
+// Gesprochener/freier Text -> Liste von Zutaten-Namen
+// "Ich habe zwei Eier, Paprika und noch etwas Käse" -> ["Eier", "Paprika", "Käse"]
+const FILLER = new Set(("ich habe hab hatte wir haben es gibt gibts noch und oder sowie ausserdem auch dann da drin im "
+  + "kuehlschrank vorrat ein eine einen einer eines zwei drei vier fuenf sechs sieben acht neun zehn halbe halber halbes "
+  + "etwas bisschen paar ein paar viel viele wenig wenige rest reste packung packungen dose dosen glas glaeser flasche "
+  + "becher beutel tuete stueck stk gramm g kilo kg liter l ml mit von der die das den dem des frische frischer frisches "
+  + "frisch alte alter altes ganz ganze ganzen also ja so aeh oeh hm").split(" "));
+const KEYS = [...LOOKUP.keys()].filter((k) => k.length >= 2).sort((a, b) => b.length - a.length);
+const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+const KEY_RES = KEYS.map((k) => [new RegExp(`(^| )${esc(k)}(e|n|en|er|s|es)?(?= |$)`), LOOKUP.get(k)]);
+
+export function extractIngredients(text) {
+  const out = [];
+  const seen = new Set();
+  const pieces = String(text).toLowerCase()
+    .split(/,|;|\n|\.| und | sowie | oder | ausserdem | außerdem | noch | dazu /);
+  for (const piece of pieces) {
+    let n = " " + norm(piece) + " ";
+    const hits = [];
+    for (const [re, id] of KEY_RES) {
+      const m = n.match(re);
+      if (!m) continue;
+      hits.push([m.index, id]);
+      n = n.slice(0, m.index) + " ".repeat(m[0].length) + n.slice(m.index + m[0].length);
+    }
+    hits.sort((a, b) => a[0] - b[0]);
+    for (const [, id] of hits) if (!seen.has(id)) { seen.add(id); out.push(INGREDIENTS[id].name); }
+    if (hits.length) continue;
+    // Unbekanntes Lebensmittel: Füllwörter und Zahlen weg, Rest übernehmen
+    const words = piece.trim().split(/\s+/).filter((w) => w && !/^\d+([.,]\d+)?$/.test(w) && !FILLER.has(norm(w)));
+    if (words.length && words.length <= 3) {
+      const name = words.join(" ");
+      const key = norm(name);
+      if (key.length >= 2 && !seen.has(key)) { seen.add(key); out.push(name.charAt(0).toUpperCase() + name.slice(1)); }
+    }
+  }
+  return out;
+}

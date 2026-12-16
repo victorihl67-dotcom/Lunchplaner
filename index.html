@@ -104,10 +104,12 @@
 
         <form id="add-form" class="add-row" autocomplete="off">
           <input id="add-input" list="ing-list" placeholder="z. B. Eier, Paprika, Nudeln …" enterkeyhint="done">
-          <button class="btn" type="submit">Hinzufügen</button>
+          <button id="mic-btn" class="btn mic" type="button" aria-label="Zutaten einsprechen" title="Zutaten einsprechen">🎤</button>
+          <button class="btn mic" type="submit" aria-label="Hinzufügen" title="Hinzufügen">＋</button>
         </form>
+        <p id="mic-status" class="muted small hidden" aria-live="polite"></p>
         <datalist id="ing-list"></datalist>
-        <p class="muted small">Tipp: Mehrere auf einmal mit Komma trennen.</p>
+        <p class="muted small">Tipp: Mehrere auf einmal mit Komma trennen, oder tipp auf 🎤 und sag z. B. „Eier, Paprika und Nudeln“.</p>
 
         <div id="chips" class="chips"></div>
         <button id="clear-fridge" class="link hidden">Alles entfernen</button>

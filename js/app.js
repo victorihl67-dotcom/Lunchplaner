@@ -1,8 +1,8 @@
 import { INGREDIENTS, RECIPES, STORES, PANTRY_OPTIONS, DEFAULT_PANTRY, DEVICES, DEFAULT_DEVICES, deviceCheck } from "./data.js";
 import * as sync from "./sync.js";
-import { matchIngredient, ingredientSuggestions, fridgeAnalysis, budgetPlan, fmtAmount, euro } from "./planner.js";
+import { matchIngredient, extractIngredients, ingredientSuggestions, fridgeAnalysis, budgetPlan, fmtAmount, euro } from "./planner.js";
 
-export const VERSION = "1.5.1";
+export const VERSION = "1.6.0";
 const KEY = "lunchplaner:v1";
 
 // ---------- Zustand ----------
@@ -174,8 +174,76 @@ $("#clear-fridge").addEventListener("click", () => {
 $("#add-form").addEventListener("submit", (e) => {
   e.preventDefault();
   const input = $("#add-input");
-  addItems(input.value.split(/[,;\n]/));
+  addItems(input.value.split(/[,;\n]| und /i));
   input.value = "";
+});
+
+// ---------- Kühlschrank: Spracheingabe ----------
+const Speech = window.SpeechRecognition || window.webkitSpeechRecognition;
+let rec = null;
+const micStatus = (html) => {
+  const el = $("#mic-status");
+  el.innerHTML = html || "";
+  el.classList.toggle("hidden", !html);
+};
+const KEYBOARD_TIP = "Tipp: Tipp ins Eingabefeld und nutze das 🎤 auf deiner Tastatur, das funktioniert auf jedem Handy.";
+$("#mic-btn").addEventListener("click", () => {
+  if (rec) { rec.stop(); return; }
+  const iosApp = /iP(hone|ad|od)/.test(navigator.userAgent) && (navigator.standalone || matchMedia("(display-mode: standalone)").matches);
+  if (iosApp) {
+    micStatus("In der Homebildschirm-App erlaubt Apple keine Spracherkennung. Nutze stattdessen das 🎤 unten auf deiner Tastatur und sag z. B. „Eier, Paprika und Nudeln“, dann tipp auf ＋.");
+    $("#add-input").focus();
+    return;
+  }
+  if (!Speech) {
+    micStatus(`Dein Browser kann hier keine Sprache erkennen. ${KEYBOARD_TIP}`);
+    $("#add-input").focus();
+    return;
+  }
+  const btn = $("#mic-btn");
+  const input = $("#add-input");
+  let finalText = "";
+  rec = new Speech();
+  rec.lang = "de-DE";
+  rec.interimResults = true;
+  rec.continuous = false;
+  rec.maxAlternatives = 1;
+  rec.onstart = () => {
+    btn.classList.add("listening");
+    micStatus("Ich höre zu … sag z. B. „Eier, Paprika und Nudeln“. Nochmal tippen zum Beenden.");
+  };
+  rec.onresult = (e) => {
+    let interim = "";
+    for (let i = e.resultIndex; i < e.results.length; i++) {
+      const t = e.results[i][0].transcript;
+      if (e.results[i].isFinal) finalText += " " + t; else interim += t;
+    }
+    input.value = (finalText + " " + interim).trim();
+  };
+  rec.onerror = (e) => {
+    const msg = {
+      "not-allowed": "Mikrofon nicht erlaubt. Erlaube den Zugriff in den Einstellungen deines Browsers.",
+      "service-not-allowed": "Spracherkennung ist hier gesperrt (passiert oft in der Homebildschirm-App auf dem iPhone).",
+      "no-speech": "Ich habe nichts gehört. Versuch es nochmal etwas lauter.",
+      "audio-capture": "Kein Mikrofon gefunden.",
+      "network": "Für die Spracherkennung braucht dein Gerät Internet.",
+    }[e.error];
+    if (e.error !== "aborted") micStatus(`${msg || "Spracherkennung hat nicht geklappt."} ${e.error === "no-speech" ? "" : KEYBOARD_TIP}`);
+    finalText = finalText || "";
+  };
+  rec.onend = () => {
+    btn.classList.remove("listening");
+    rec = null;
+    const text = (finalText || input.value).trim();
+    if (!text) return;
+    const names = extractIngredients(text);
+    const n = addItems(names);
+    input.value = "";
+    micStatus(names.length
+      ? `Verstanden: „${esc(text)}“ → ${n} neu hinzugefügt. Falsches einfach mit × entfernen.`
+      : `Verstanden: „${esc(text)}“, aber keine Lebensmittel erkannt. Versuch es nochmal.`);
+  };
+  try { rec.start(); } catch { rec = null; micStatus(`Spracherkennung ließ sich nicht starten. ${KEYBOARD_TIP}`); }
 });
 
 // ---------- Kühlschrank: Foto ----------
