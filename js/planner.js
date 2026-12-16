@@ -1,4 +1,4 @@
-import { INGREDIENTS, RECIPES, STORES } from "./data.js";
+import { INGREDIENTS, RECIPES, STORES, deviceCheck } from "./data.js";
 
 const norm = (s) =>
   s.toLowerCase().trim()
@@ -31,6 +31,10 @@ export function ingredientSuggestions() {
     .sort((a, b) => a.name.localeCompare(b.name, "de"));
 }
 
+function usable(r, diet, devices) {
+  return dietOk(r, diet) && deviceCheck(r, devices).ok;
+}
+
 function dietOk(r, diet) {
   if (diet === "veg") return r.veg;
   if (diet === "vegan") return r.vegan;
@@ -38,8 +42,7 @@ function dietOk(r, diet) {
   return true;
 }
 
-const isAvailable = (id, have, staplesAtHome) =>
-  have.has(id) || (staplesAtHome && INGREDIENTS[id].staple);
+const isAvailable = (id, have, pantry) => have.has(id) || pantry.has(id);
 
 // Kosten einer Bedarfsliste {id: menge} in einem Laden, gerundet auf ganze Packungen.
 export function costOf(need, storeId) {
@@ -67,10 +70,11 @@ function addNeed(need, recipe, persons, skip) {
 }
 
 // ---------- Modus 1: Kühlschrank ----------
-export function fridgeAnalysis({ have, days, persons, diet, staplesAtHome, storeId }) {
+export function fridgeAnalysis({ have, days, persons, diet, pantry, devices, storeId }) {
   const haveSet = new Set(have);
-  const pool = RECIPES.filter((r) => dietOk(r, diet));
-  const mainOf = (r) => Object.keys(r.ing).filter((id) => !(staplesAtHome && INGREDIENTS[id].staple));
+  const pantrySet = new Set(pantry);
+  const pool = RECIPES.filter((r) => usable(r, diet, devices));
+  const mainOf = (r) => Object.keys(r.ing).filter((id) => !pantrySet.has(id));
 
   const scored = pool.map((r) => {
     const main = mainOf(r);
@@ -110,7 +114,7 @@ export function fridgeAnalysis({ have, days, persons, diet, staplesAtHome, store
   }
 
   let need = {};
-  for (const r of plan) need = addNeed(need, r, persons, (id) => isAvailable(id, haveSet, staplesAtHome) || r.opt.has(id));
+  for (const r of plan) need = addNeed(need, r, persons, (id) => isAvailable(id, haveSet, pantrySet) || r.opt.has(id));
   const shopping = costOf(need, storeId);
   const unused = have.filter((id) => !plan.some((r) => id in r.ing));
 
@@ -119,17 +123,22 @@ export function fridgeAnalysis({ have, days, persons, diet, staplesAtHome, store
 
 // ---------- Modus 2: Budget ----------
 // goal "cheap": so günstig wie möglich. goal "budget": abwechslungsreich, Budget als Obergrenze.
-export function budgetPlan({ days, persons, budget, diet, staplesAtHome, storeId, seed = 1, goal = "budget" }) {
+export function budgetPlan({ days, persons, budget, diet, pantry, devices, storeId, seed = 1, goal = "budget" }) {
   const rand = mulberry32(seed * 7919);
-  const pool = RECIPES.filter((r) => dietOk(r, diet));
-  const skip = (id) => staplesAtHome && INGREDIENTS[id].staple;
+  const pool = RECIPES.filter((r) => usable(r, diet, devices));
+  if (!pool.length) return { plan: [], shopping: { total: 0, items: [] }, compare: [], overBudget: false, perMeal: 0, empty: true };
+  const pantrySet = new Set(pantry);
+  const skip = (id) => pantrySet.has(id);
   const plan = [];
   let need = {};
   let current = 0;
   const avail = [...pool];
 
   for (let d = 0; d < days; d++) {
-    if (!avail.length) avail.push(...pool.filter((r) => !plan.slice(-3).includes(r)));
+    if (!avail.length) {
+      const fresh = pool.filter((r) => !plan.slice(-3).includes(r));
+      avail.push(...(fresh.length ? fresh : pool));
+    }
     const cands = avail.map((r) => {
       const next = addNeed(need, r, persons, skip);
       return { r, next, marginal: costOf(next, storeId).total - current };

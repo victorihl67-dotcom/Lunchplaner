@@ -1,7 +1,7 @@
-import { INGREDIENTS, STORES } from "./data.js";
+import { INGREDIENTS, STORES, PANTRY_OPTIONS, DEFAULT_PANTRY, DEVICES, DEFAULT_DEVICES, deviceCheck } from "./data.js";
 import { matchIngredient, ingredientSuggestions, fridgeAnalysis, budgetPlan, fmtAmount, euro } from "./planner.js";
 
-export const VERSION = "1.2.0";
+export const VERSION = "1.3.0";
 const KEY = "lunchplaner:v1";
 
 // ---------- Zustand ----------
@@ -9,7 +9,7 @@ const defaults = {
   fridge: [], // {name, id|null}
   fridgeOpts: { days: 3, persons: 1, diet: "all", store: "aldi" },
   budgetOpts: { days: 5, persons: 1, budget: 30, diet: "all", store: "aldi", goal: "budget", seed: 1 },
-  settings: { apiKey: "", staples: true },
+  settings: { apiKey: "", pantry: [...DEFAULT_PANTRY], devices: [...DEFAULT_DEVICES] },
   checked: {},
   view: "home",
 };
@@ -22,8 +22,16 @@ function load() {
     return { ...structuredClone(defaults), ...s,
       fridgeOpts: { ...defaults.fridgeOpts, ...s.fridgeOpts },
       budgetOpts: { ...defaults.budgetOpts, ...s.budgetOpts },
-      settings: { ...defaults.settings, ...s.settings } };
+      settings: migrateSettings({ ...defaults.settings, ...s.settings }) };
   } catch { return structuredClone(defaults); }
+}
+function migrateSettings(st) {
+  // Version 1.0 hatte nur einen Schalter "Grundvorrat ja/nein"
+  if ("staples" in st) {
+    if (st.staples === false) st.pantry = [];
+    st.staples = undefined;
+  }
+  return st;
 }
 const save = () => localStorage.setItem(KEY, JSON.stringify(state));
 
@@ -196,24 +204,32 @@ function updateAiHint() {
 function ingList(recipe, persons, haveSet) {
   return Object.entries(recipe.ing).map(([id, amt]) => {
     const ing = INGREDIENTS[id];
-    const have = haveSet?.has(id) || (state.settings.staples && ing.staple);
+    const have = haveSet?.has(id) || state.settings.pantry.includes(id);
     const note = haveSet ? (have ? " ✓" : recipe.opt.has(id) ? " <span class='muted'>(optional)</span>" : " <span class='muted'>(kaufen)</span>") : "";
     return `<li>${fmtAmount(amt * persons, ing.unit)} ${esc(ing.name)}${note}</li>`;
   }).join("");
 }
 
+function pantryNote() {
+  const n = state.settings.pantry.length;
+  return n ? `Dein Grundvorrat (${n} Sachen, siehe Einstellungen) ist als vorhanden angenommen.` : "";
+}
+
 function recipeCard(r, { persons, haveSet, label, extra = "" }) {
+  const dev = deviceCheck(r, state.settings.devices);
+  const devTag = dev.via && dev.via !== "herd" ? ` · ${DEVICES[dev.via].emoji} ${DEVICES[dev.via].name.split(" /")[0]}` : "";
   return `<details class="recipe">
     <summary>
       <span class="emoji">${r.emoji}</span>
       <span>${label ? `<span class="day-label">${label}</span><br>` : ""}<span class="title">${esc(r.name)}</span>
-      <br><span class="meta">⏱ ${r.time} Min${r.veg ? " · 🌱" : ""}</span>${extra}</span>
+      <br><span class="meta">⏱ ${r.time} Min${r.veg ? " · 🌱" : ""}${devTag}</span>${extra}</span>
     </summary>
     <div class="body">
       <b>Zutaten (${persons} ${persons === 1 ? "Person" : "Personen"})</b>
       <ul>${ingList(r, persons, haveSet)}</ul>
       <b>Zubereitung</b>
       <ol>${r.steps.map((s) => `<li>${esc(s)}</li>`).join("")}</ol>
+      ${dev.tip ? `<p class="tip">💡 ${esc(dev.tip)}</p>` : ""}
     </div>
   </details>`;
 }
@@ -248,7 +264,7 @@ $("#fridge-go").addEventListener("click", () => {
     return;
   }
   const o = state.fridgeOpts;
-  const res = fridgeAnalysis({ have: known, days: o.days, persons: o.persons, diet: o.diet, staplesAtHome: state.settings.staples, storeId: o.store });
+  const res = fridgeAnalysis({ have: known, days: o.days, persons: o.persons, diet: o.diet, pantry: state.settings.pantry, devices: state.settings.devices, storeId: o.store });
   const haveSet = new Set(known);
   state.checked.fridge = {};
   save();
@@ -272,7 +288,7 @@ $("#fridge-go").addEventListener("click", () => {
 
   html += `<div class="card"><h3>🧾 Das musst du noch kaufen (${STORES[o.store].name})</h3>`;
   html += res.shopping.items.length ? shoppingList(res.shopping.items, "fridge") : `<p>Nichts! Du hast alles für den Plan. 🎉</p>`;
-  html += `<p class="muted small">Preise sind Schätzwerte. ${state.settings.staples ? "Grundvorrat (Salz, Öl, Gewürze …) ist als vorhanden angenommen." : ""}</p></div>`;
+  html += `<p class="muted small">Preise sind Schätzwerte. ${pantryNote()}</p></div>`;
 
   if (res.unused.length) {
     html += `<p class="muted small">Nicht im Plan verwendet: ${res.unused.map((id) => esc(INGREDIENTS[id].name)).join(", ")}.</p>`;
@@ -297,7 +313,9 @@ $("#fridge-ai").addEventListener("click", async () => {
     const { aiFridgePlan } = await import("./ai.js");
     const o = state.fridgeOpts;
     const res = await aiFridgePlan(state.settings.apiKey, {
-      items: state.fridge.map((x) => x.name), days: o.days, persons: o.persons, diet: o.diet, staplesAtHome: state.settings.staples,
+      items: state.fridge.map((x) => x.name), days: o.days, persons: o.persons, diet: o.diet,
+      pantry: state.settings.pantry.map((id) => INGREDIENTS[id].name),
+      devices: state.settings.devices.map((d) => DEVICES[d].name),
     });
     let html = `<h3 class="section-title">✨ KI-Plan für ${o.days} ${o.days === 1 ? "Tag" : "Tage"}</h3>`;
     html += res.meals.map((m, i) => `<details class="recipe">
@@ -328,7 +346,11 @@ $("#fridge-ai").addEventListener("click", async () => {
 // ---------- Budget ----------
 function renderBudget() {
   const o = state.budgetOpts;
-  const res = budgetPlan({ days: o.days, persons: o.persons, budget: o.budget, diet: o.diet, staplesAtHome: state.settings.staples, storeId: o.store, seed: o.seed, goal: o.goal });
+  const res = budgetPlan({ days: o.days, persons: o.persons, budget: o.budget, diet: o.diet, pantry: state.settings.pantry, devices: state.settings.devices, storeId: o.store, seed: o.seed, goal: o.goal });
+  if (res.empty) {
+    $("#budget-results").innerHTML = `<div class="card warn">Mit deinen Küchengeräten und dieser Ernährung passt kein Rezept aus der Sammlung. Prüf die Geräte in den Einstellungen.</div>`;
+    return;
+  }
   const store = STORES[o.store].name;
   const left = o.budget - res.shopping.total;
   let html = `<div class="card ${res.overBudget ? "warn" : "ok"}">
@@ -343,11 +365,12 @@ function renderBudget() {
   </div>`;
 
   html += `<h3 class="section-title">📅 Dein Plan</h3>`;
+  if (new Set(res.plan).size < res.plan.length) html += `<p class="muted small">Zu deinen Küchengeräten und deiner Ernährung passen nur wenige Rezepte, deshalb gibt es Wiederholungen.</p>`;
   html += res.plan.map((r, i) => recipeCard(r, { persons: o.persons, label: `Tag ${i + 1}` })).join("");
   html += `<button id="budget-reroll" class="btn" style="width:100%;margin-bottom:14px">🎲 Andere Gerichte vorschlagen</button>`;
 
   html += `<div class="card"><h3>🧾 Einkaufsliste für ${store}</h3>${shoppingList(res.shopping.items, "budget")}
-    <p class="muted small">Ganze Packungen gerechnet, Reste bleiben für später. ${state.settings.staples ? "Grundvorrat (Salz, Öl, Gewürze …) ist als vorhanden angenommen." : ""}</p></div>`;
+    <p class="muted small">Ganze Packungen gerechnet, Reste bleiben für später. ${pantryNote()}</p></div>`;
 
   html += `<div class="card"><h3>🏪 Gleicher Einkauf in anderen Läden</h3><table class="compare">
     ${res.compare.map((c) => `<tr class="${c.id === o.store ? "sel" : ""}"><td>${c.name}${c.id === o.store ? " (gewählt)" : ""}</td><td>${euro(c.total)}</td></tr>`).join("")}
@@ -383,8 +406,20 @@ $("#api-key-save").addEventListener("click", () => {
   keyStatus();
   toast(v ? "API-Key gespeichert." : "API-Key entfernt.");
 });
-$("#staples").checked = state.settings.staples;
-$("#staples").addEventListener("change", (e) => { state.settings.staples = e.target.checked; save(); });
+function checkList(el, options, selected, onChange) {
+  el.innerHTML = options.map(([id, label]) =>
+    `<label class="check"><input type="checkbox" value="${id}" ${selected.includes(id) ? "checked" : ""}><span>${label}</span></label>`).join("");
+  el.addEventListener("change", () => onChange($$("input:checked", el).map((i) => i.value)));
+}
+checkList($("#pantry"), PANTRY_OPTIONS.map((id) => [id, esc(INGREDIENTS[id].name)]), state.settings.pantry, (v) => {
+  state.settings.pantry = v;
+  save();
+});
+checkList($("#devices"), Object.entries(DEVICES).map(([id, d]) => [id, `${d.emoji} ${esc(d.name)}`]), state.settings.devices, (v) => {
+  state.settings.devices = v;
+  save();
+  if (!v.includes("herd") && !v.includes("thermomix")) toast("Ohne Herd oder Thermomix bleiben nur Ofen-Gerichte übrig.");
+});
 
 $("#export").addEventListener("click", () => {
   const data = { ...state, settings: { ...state.settings, apiKey: "" }, exportedAt: new Date().toISOString(), app: "lunchplaner" };

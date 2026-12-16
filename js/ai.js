@@ -94,7 +94,7 @@ Rate nicht: lass weg, was du nicht erkennen kannst. Getränke und Soßen-Flasche
   return res.items;
 }
 
-export async function aiFridgePlan(apiKey, { items, days, persons, diet, staplesAtHome }) {
+export async function aiFridgePlan(apiKey, { items, days, persons, diet, pantry, devices }) {
   const schema = {
     type: "object",
     additionalProperties: false,
@@ -130,7 +130,8 @@ export async function aiFridgePlan(apiKey, { items, days, persons, diet, staples
   };
   const dietText = { all: "keine Einschränkung", veg: "vegetarisch", vegan: "vegan", nofish: "kein Fisch" }[diet];
   const prompt = `Ich habe zu Hause: ${items.join(", ")}.
-${staplesAtHome ? "Grundvorrat (Salz, Pfeffer, Öl, Zucker, Mehl, Brühe, Gewürze, Tomatenmark) ist auch da." : "Sonst ist nichts da."}
+${pantry.length ? `Grundvorrat, der immer da ist: ${pantry.join(", ")}.` : "Sonst ist nichts da."}
+Küchengeräte: ${devices.length ? devices.join(", ") : "keine Angabe"}. Plane nur Gerichte, die man damit kochen kann, und nutze die Geräte sinnvoll (z. B. Airfryer, Thermomix).
 Plane ${days} Hauptmahlzeiten für ${persons} Person(en), Ernährung: ${dietText}.
 Regeln: Verbrauche zuerst, was schnell verdirbt. Nutze so viel wie möglich von dem, was da ist. Kaufe so wenig wie möglich dazu, und plane Zugekauftes so, dass es mehrfach verwendet wird.
 Alltagstaugliche Gerichte, die man in einem deutschen Supermarkt bekommt. Schritte kurz (3-5).

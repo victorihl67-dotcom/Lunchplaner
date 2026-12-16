@@ -198,3 +198,67 @@ export const STORES = {
   rewe:     { name: "Rewe", factor: 1.18 },
   edeka:    { name: "Edeka", factor: 1.2 },
 };
+
+// ---------- Grundvorrat-Auswahl ----------
+// Alles, was man als "immer da" ankreuzen kann. Standard: die Gewürz-/Basis-Zutaten.
+export const PANTRY_OPTIONS = [
+  "salz", "pfeffer", "oel", "zucker", "mehl", "bruehe", "gewuerze", "tomatenmark",
+  "nudeln", "reis", "zwiebeln", "knoblauch", "tomaten_dose", "sojasauce", "butter", "milch", "eier", "kartoffeln",
+];
+export const DEFAULT_PANTRY = Object.keys(INGREDIENTS).filter((id) => INGREDIENTS[id].staple);
+
+// ---------- Küchengeräte ----------
+export const DEVICES = {
+  herd:       { name: "Herd", emoji: "🔥" },
+  ofen:       { name: "Backofen", emoji: "♨️" },
+  airfryer:   { name: "Airfryer", emoji: "🍟" },
+  thermomix:  { name: "Thermomix / Küchenmaschine mit Kochfunktion", emoji: "🥣" },
+  puerierstab:{ name: "Pürierstab / Mixer", emoji: "🌀" },
+};
+export const DEFAULT_DEVICES = ["herd", "ofen", "puerierstab"];
+
+// Welches Gerät ein Rezept braucht, und womit es alternativ geht (mit Tipp).
+const OVEN = ["ofenhaehnchen", "nudelauflauf", "gratin", "paprikagefuellt"];
+const AIRFRYER_TIPS = {
+  ofenhaehnchen: "Im Airfryer: Gemüse 10 Min bei 200 °C vorgaren, dann Hähnchen dazu und weitere 15–18 Min.",
+  nudelauflauf: "Im Airfryer: in einer kleinen Form 10–12 Min bei 180 °C überbacken.",
+  gratin: "Im Airfryer: in einer kleinen Form ca. 30 Min bei 170 °C, abgedeckt beginnen.",
+  paprikagefuellt: "Im Airfryer: ca. 20 Min bei 180 °C, Käse erst die letzten 5 Min drauf.",
+};
+const THERMOMIX_OK = [
+  "bolognese", "tomatennudeln", "chili", "chili_veg", "dal", "haehnchencurry", "linseneintopf",
+  "kartoffelsuppe", "erbsensuppe", "kichererbsencurry", "spinatnudeln", "pilznudeln", "thunfischnudeln",
+  "zucchinihack", "shakshuka",
+];
+const PUREE = ["kartoffelsuppe", "erbsensuppe"];
+
+for (const r of RECIPES) {
+  if (OVEN.includes(r.id)) {
+    r.device = "ofen";
+    r.alts = { airfryer: AIRFRYER_TIPS[r.id] };
+  } else {
+    r.device = "herd";
+    r.alts = THERMOMIX_OK.includes(r.id)
+      ? { thermomix: "Klappt auch im Thermomix: Zwiebeln zerkleinern, andünsten und im Linkslauf garen (Rezeptmenge an den Mixtopf anpassen)." }
+      : {};
+  }
+  r.puree = PUREE.includes(r.id);
+  // Nudeln bzw. Reis müssen vorher gekocht werden
+  r.needsStove = ["nudelauflauf", "paprikagefuellt"].includes(r.id);
+}
+
+// Kann das Rezept mit diesen Geräten gekocht werden? Liefert {ok, via, tip}
+export function deviceCheck(r, devices) {
+  const has = new Set(devices);
+  let res;
+  if (has.has(r.device)) res = { ok: true, via: r.device, tip: "" };
+  else {
+    const alt = Object.keys(r.alts).find((d) => has.has(d));
+    res = alt ? { ok: true, via: alt, tip: r.alts[alt] } : { ok: false };
+  }
+  if (res.ok && r.needsStove && !has.has("herd") && !has.has("thermomix")) res = { ok: false };
+  if (res.ok && r.puree && !has.has("puerierstab") && !has.has("thermomix")) {
+    res.tip = (res.tip ? res.tip + " " : "") + "Ohne Pürierstab: mit einem Kartoffelstampfer grob zerdrücken.";
+  }
+  return res;
+}
